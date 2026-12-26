@@ -9,9 +9,9 @@ use crate::scope::{Mode, State};
 use egui_kittest::{Harness, kittest::Queryable};
 use std::time::{Duration, Instant};
 
-type H = Harness<'static, App>;
+pub type H = Harness<'static, App>;
 
-fn open() -> Option<H> {
+pub fn open() -> Option<H> {
     download::available().or_else(|| {
         eprintln!("JMC files not found, skipped. Set JMC_FILES to their folder");
         None

@@ -3,6 +3,8 @@
 
 //! The window: connection bar, tabs and everything they share.
 
+#[cfg(test)]
+mod demo;
 mod params;
 mod scope_view;
 mod system_theme;

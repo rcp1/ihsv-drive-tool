@@ -6,6 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 Linux program to edit the parameters of JMC servo drives and plot live values.
 
+![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
+
 **Needs:** Rust, an RS232 adapter, and the drive definitions from JMC's own
 program. They belong to JMC, so they are not part of this project. "JMC files" at
 the top right gets them: it downloads
@@ -43,5 +45,7 @@ parameters before changing them.
 **Verify:** `cargo test`. It needs the definitions: downloaded with the tool, or
 `JMC_FILES=FOLDER`. With a drive, reading only:
 `JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`. Window pictures end up in `target/shots`.
+
+**Animation above:** simulated drive, made by `tools/record_demo.sh`.
 
 **License:** [Apache 2.0](LICENSE), see also [NOTICE](NOTICE). Not affiliated with JMC.

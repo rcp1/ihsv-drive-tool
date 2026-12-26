@@ -4,3 +4,4 @@
 # The same bytes on every system.
 * text=auto eol=lf
 *.png binary
+*.gif binary
