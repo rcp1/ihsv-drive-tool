@@ -18,7 +18,9 @@ the drive's parameters, and watch in a plot what the motor makes of them.
 
 ## Getting started
 
-You need [Rust](https://rustup.rs) and an RS232 adapter for the drive. Then run:
+You need a JMC servo, for example the
+[iHSV57 with 140 W from Rocketronics](https://www.rocketronics.de/shop/de/jmc-servomotor-140w-ihsv57-30-14-36-21-38.html),
+an RS232 adapter for it, and [Rust](https://rustup.rs). Then run:
 
 ```
 cargo run --release
