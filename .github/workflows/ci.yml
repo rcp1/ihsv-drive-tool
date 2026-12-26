@@ -55,7 +55,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
       # They belong to JMC, so they are a secret and not part of the project:
-      # the iHSV ones as base64 of a tar.xz with `_513/English/*.xml`. Pull
+      # the iHSV ones as base85 of a tar.xz with `_513/English/*.xml`, less
+      # than 32767 characters, the most Windows passes to a program. Pull
       # requests from forks do not get secrets; there most tests skip themselves.
       - name: Drive definitions
         shell: bash
@@ -68,7 +69,7 @@ jobs:
             # Python, because not every system's tar knows xz.
             "$(command -v python3 || command -v python)" -c '
           import base64, io, os, tarfile
-          data = io.BytesIO(base64.b64decode(os.environ["DEFINITIONS"]))
+          data = io.BytesIO(base64.b85decode(os.environ["DEFINITIONS"]))
           tarfile.open(fileobj=data, mode="r:xz").extractall("jmc-files", filter="data")
           '
             test -f jmc-files/_513/English/ParameterConfig_513_V6_English.xml
