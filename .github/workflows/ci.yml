@@ -85,9 +85,12 @@ jobs:
         run: cargo test --locked
         env:
           JMC_FILES: ${{ github.workspace }}/jmc-files
+      - name: Name the download
+        shell: bash
+        run: echo "ARTIFACT=jmc-servo-tool-$RUNNER_OS-$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]' | sed 's/^artifact/ARTIFACT/' >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7
         with:
-          name: jmc-servo-tool-${{ matrix.name }}-${{ runner.arch }}
+          name: ${{ env.ARTIFACT }}
           path: target/release/${{ matrix.program }}
           if-no-files-found: error
           retention-days: 14
