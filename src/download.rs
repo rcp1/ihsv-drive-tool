@@ -32,21 +32,50 @@ pub fn available() -> Option<PathBuf> {
         .find_map(|dir| crate::model::find_file_dir(&dir))
 }
 
+/// Name of the file that holds the server's mark of the downloaded version.
+const VERSION: &str = "version.txt";
+
 /// Downloads and unpacks into `target`, replacing what an earlier download left
-/// there. Returns the folder with the definitions.
+/// there. To spare the dealer's server, nothing is transferred if that is still
+/// the current version. Returns the folder with the definitions.
 pub fn fetch(target: &Path, progress: impl FnMut(u64, Option<u64>)) -> Result<PathBuf, String> {
-    unpack(&download(progress)?, target)
+    let have = crate::model::find_file_dir(target)
+        .and_then(|_| std::fs::read_to_string(target.join(VERSION)).ok());
+    if let Some((zip, version)) = download(have.as_deref(), progress)? {
+        unpack(&zip, target)?;
+        if let Some(version) = version {
+            // Without it the next download is only a full one again.
+            let _ = std::fs::write(target.join(VERSION), version);
+        }
+    }
+    Ok(target.to_owned())
 }
 
-fn download(mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>, String> {
+/// The file and its version, or nothing if it is still the version `have`.
+#[allow(clippy::type_complexity)]
+fn download(
+    have: Option<&str>,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
+        .user_agent(concat!("jmc-servo-tool/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
         .into();
     let failed = |e: &dyn std::fmt::Display| format!("Download from {SOURCE} failed: {e}");
-    let body = agent.get(URL).call().map_err(|e| failed(&e))?.into_body();
+    let mut request = agent.get(URL);
+    if let Some(have) = have {
+        request = request.header("If-None-Match", have);
+    }
+    let answer = request.call().map_err(|e| failed(&e))?;
+    if answer.status() == 304 {
+        return Ok(None);
+    }
+    let version = answer.headers().get("etag");
+    let version = version.and_then(|v| Some(v.to_str().ok()?.to_owned()));
+    let body = answer.into_body();
     let size = body.content_length();
     let mut reader = body.into_with_config().limit(MAX_ZIP).reader();
     let mut data = Vec::new();
@@ -54,7 +83,7 @@ fn download(mut progress: impl FnMut(u64, Option<u64>)) -> Result<Vec<u8>, Strin
     loop {
         let n = reader.read(&mut part).map_err(|e| failed(&e))?;
         if n == 0 {
-            return Ok(data);
+            return Ok(Some((data, version)));
         }
         data.extend_from_slice(&part[..n]);
         progress(data.len() as u64, size);
@@ -188,6 +217,10 @@ mod tests {
         let mut last = (0, None);
         let files = fetch(&dir.join("jmc-files"), |n, all| last = (n, all)).unwrap();
         assert_eq!(Some(last.0), last.1);
+        // Again: the server only confirms that nothing changed.
+        let mut transferred = 0;
+        fetch(&dir.join("jmc-files"), |n, _| transferred = n).unwrap();
+        assert_eq!(transferred, 0);
         let types = crate::model::list_drive_types(&files);
         println!("{} bytes, {} drive types", last.0, types.len());
         let v6 = types.iter().find(|t| t.label == "513 V6").unwrap();
