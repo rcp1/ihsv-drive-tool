@@ -87,7 +87,14 @@ jobs:
           JMC_FILES: ${{ github.workspace }}/jmc-files
       - name: Name the download
         shell: bash
-        run: echo "ARTIFACT=jmc-servo-tool-$RUNNER_OS-$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]' | sed 's/^artifact/ARTIFACT/' >> "$GITHUB_ENV"
+        run: |
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) name=linux-x86_64 ;;
+            Windows-X64) name=windows-x86_64 ;;
+            macOS-ARM64) name=macos-arm64 ;;
+            *) echo "::error::No name for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+          esac
+          echo "ARTIFACT=jmc-servo-tool-$name" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.ARTIFACT }}
