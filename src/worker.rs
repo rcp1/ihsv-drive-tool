@@ -553,6 +553,8 @@ mod tests {
         );
     }
 
+    // Windows has no fake serial ports, and those of macOS refuse baud rates.
+    #[cfg(target_os = "linux")]
     #[test]
     fn finds_the_line_settings() {
         use serialport::{Parity, SerialPort};
@@ -611,6 +613,8 @@ mod tests {
         drop(near);
     }
 
+    // Windows has no fake serial ports, and those of macOS refuse baud rates.
+    #[cfg(target_os = "linux")]
     #[test]
     fn works_over_a_real_serial_device() {
         use serialport::SerialPort;
