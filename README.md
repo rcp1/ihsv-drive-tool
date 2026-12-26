@@ -18,9 +18,7 @@ the drive's parameters, and watch in a plot what the motor makes of them.
 
 ## Getting started
 
-You need a JMC servo, for example the
-[iHSV57 with 140 W from Rocketronics](https://www.rocketronics.de/shop/de/jmc-servomotor-140w-ihsv57-30-14-36-21-38.html),
-an RS232 adapter for it, and [Rust](https://rustup.rs). Then run:
+You need [Rust](https://rustup.rs) and an RS232 adapter for the drive. Then run:
 
 ```
 cargo run --release
@@ -29,7 +27,9 @@ cargo run --release
 On the first start, the tool asks for JMC's drive definitions. They belong to
 JMC, so they are not included here. The tool can download them as part of
 [JMC's own program](https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip)
-from the dealer Rocketronics, or use a copy you already have.
+from the dealer
+[Rocketronics](https://www.rocketronics.de/shop/de/jmc-servomotor-140w-ihsv57-30-14-36-21-38.html),
+or use a copy you already have.
 
 Press Connect, and it finds the adapter and the right baud rate by itself. No
 drive at hand? Choose "Simulated drive" and have a look around.
