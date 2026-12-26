@@ -4,7 +4,8 @@ SPDX-License-Identifier: Apache-2.0
 -->
 # JMC Servo Tool
 
-Program to edit the parameters of JMC servo drives and plot live values.
+A small desktop program for setting up JMC servo drives. You can read and change
+the drive's parameters, and watch in a plot what the motor makes of them.
 
 ![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
 
@@ -15,50 +16,42 @@ Program to edit the parameters of JMC servo drives and plot live values.
 > drive's parameters first, keep clear of the machine, and have the emergency
 > stop within reach.
 
-**Needs:** Rust, an RS232 adapter, and the drive definitions from JMC's own
-program. They belong to JMC, so they are not part of this project. The first
-start asks for them, later they are under Options: the tool downloads
-[JMC's program](https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip)
-from the dealer Rocketronics and keeps only the definitions, or it uses a folder
-you already have.
+## Getting started
 
-**Start:** `cargo run --release`, press Connect. It finds the adapter, baud
-rate and parity by itself; everything else is under Options. The port
-"Simulated drive" works without hardware. Drag a tab to put parameters beside
-the plot or into their own window.
+You need [Rust](https://rustup.rs) and an RS232 adapter for the drive. Then run:
 
-**Status**
-- Made for iHSV V6 (JMC family 513). Reading and the fast capture work on an
-  iHSV57 with firmware 604. Writing is tested with the simulated drive only.
-- Other families load, but some entries are left out.
-- The active alarm is not supported yet.
+```
+cargo run --release
+```
 
-**Plot:** "Live values" polls any channels slowly. "Fast capture" uses the
-drive's own memory: four signals, 1000 samples, up to 16 kHz. How it
-works is described in `src/fast.rs`. Position, speed and torque have their own
-plots with a common time axis. Each signal has its units per division and bias,
-set by hand or automatically.
+On the first start, the tool asks for JMC's drive definitions. They belong to
+JMC, so they are not included here. The tool can download them as part of
+[JMC's own program](https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip)
+from the dealer Rocketronics, or use a copy you already have.
 
-**Compare:** "Keep as reference" leaves a triggered picture faintly behind the
-next ones, with peak and RMS of errors and torques before and after, and the
-parameters changed in between. Repeat the same move, and trigger on a command
-rather than on a noisy feedback.
+Press Connect, and it finds the adapter and the right baud rate by itself. No
+drive at hand? Choose "Simulated drive" and have a look around.
 
-**One program at a time:** disconnect the adapter from a virtual machine first.
-Sharing the port loses data and has crashed VMware.
+## Tuning a drive
 
-**Safety:** nothing is written without confirmation. Each value is read back,
-and writing stops at the first problem. Motor and factory data are
-locked, and changing them needs extra consent. Save the
-parameters before changing them.
+Drag the Parameters tab next to the plot, so you can change a value and see
+right away what it does.
 
-**Record** what JMC's program sends, for decoding:
-`sudo python3 tools/record_usb.py FILE.pcap`.
+There are two ways to plot. **Live values** shows any signals for as long as you
+like, but slowly. **Fast capture** lets the drive record a short move itself, up
+to 16,000 times per second, which shows vibrations that live values miss.
 
-**Verify:** `cargo test`. It needs the definitions: downloaded with the tool, or
-`JMC_FILES=FOLDER`. With a drive, reading only:
-`JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`. Window pictures end up in `target/shots`.
+To see whether a change helped, press "Keep as reference" and repeat the same
+move. The old curves stay in the background, and the tool shows how much the
+errors went up or down.
 
-**Animation above:** simulated drive, made by `tools/record_demo.sh`.
+## What works
 
-**License:** [Apache 2.0](LICENSE), see also [NOTICE](NOTICE). Not affiliated with JMC.
+The tool is made for the iHSV V6 (JMC family 513). Reading and plotting work on a
+real iHSV57 with firmware 604. Writing has only been tested with the simulated
+drive so far. Other JMC drives load, but some of their entries are missing.
+Showing the drive's active alarm is still to come.
+
+## License
+
+[Apache 2.0](LICENSE), see also [NOTICE](NOTICE).
