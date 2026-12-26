@@ -151,9 +151,10 @@ fn asks_for_missing_jmc_files() {
     send(&mut h, Picked::Downloaded(Ok(dir)));
     assert!(!h.state().downloading);
     assert_eq!(h.state().types.len(), types.len());
-    click(&mut h, "JMC files");
+    assert!(h.query_by_label("Download from rocketronics.de").is_none());
+    click(&mut h, "Options");
     assert!(h.query_by_label("Download from rocketronics.de").is_some());
-    shot(&mut h, "19_files_menu.png");
+    shot(&mut h, "19_files_options.png");
 }
 
 #[test]

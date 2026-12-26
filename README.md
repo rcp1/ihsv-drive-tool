@@ -9,8 +9,8 @@ Linux program to edit the parameters of JMC servo drives and plot live values.
 ![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
 
 **Needs:** Rust, an RS232 adapter, and the drive definitions from JMC's own
-program. They belong to JMC, so they are not part of this project. "JMC files" at
-the top right gets them: it downloads
+program. They belong to JMC, so they are not part of this project. The first
+start asks for them, later they are under Options: the tool downloads
 [JMC's program](https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip)
 from the dealer Rocketronics and keeps only the definitions, or it uses a folder
 you already have.

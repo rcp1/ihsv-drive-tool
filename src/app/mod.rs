@@ -528,20 +528,6 @@ impl App {
                     .show(ui.ctx(), |ui| self.options(ui));
                 self.show_options &= open;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut help = "JMC's drive definitions".to_owned();
-                if let Some(folder) = &self.settings.vendor_dir {
-                    help += &format!("\nNow: {}", folder.display());
-                }
-                ui.add_enabled_ui(self.can_change_type() && !self.downloading, |ui| {
-                    ui.menu_button("JMC files", |ui| self.choose_vendor_dir(ui))
-                        .response
-                        .on_disabled_hover_text(format!(
-                            "{help}\nDisconnect and discard changes to choose others"
-                        ))
-                        .on_hover_text(help);
-                });
-            });
         });
     }
 
@@ -666,6 +652,20 @@ impl App {
                 });
                 ui.end_row();
             }
+            let mut help = "JMC's drive definitions".to_owned();
+            if let Some(folder) = &self.settings.vendor_dir {
+                help += &format!("\nNow: {}", folder.display());
+            }
+            ui.label("JMC files").on_hover_text(help);
+            ui.add_enabled_ui(self.can_change_type() && !self.downloading, |ui| {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    self.choose_vendor_dir(ui);
+                });
+            })
+            .response
+            .on_disabled_hover_text("Disconnect and discard changes to choose others");
+            ui.end_row();
         });
         if drive_changed {
             self.load_drive_type();
