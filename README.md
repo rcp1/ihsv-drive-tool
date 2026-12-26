@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 -->
 # JMC Servo Tool
 
-Linux program to edit the parameters of JMC servo drives and plot live values.
+Program to edit the parameters of JMC servo drives and plot live values.
 
 ![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
 
