@@ -9,30 +9,41 @@ use super::*;
 use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 
-const FRAME: Duration = Duration::from_millis(100);
+/// Pictures per second, the most that browsers play in a GIF.
+const RATE: f32 = 50.0;
 
 struct Film {
     h: H,
     dir: PathBuf,
     frames: usize,
     next: Instant,
+    /// Pictures that came too late, which would play too fast.
+    late: usize,
+    saving: Vec<std::thread::JoinHandle<()>>,
     mouse: egui::Pos2,
 }
 
 impl Film {
     /// One picture, in step with the drive, which runs in real time.
     fn frame(&mut self) {
-        self.h.run_steps(6);
+        self.h.run_steps(2);
         let picture = self.h.render().expect("render");
-        let name = format!("{:04}.png", self.frames);
-        picture.save(self.dir.join(name)).unwrap();
+        let file = self.dir.join(format!("{:04}.png", self.frames));
+        // Packing a picture takes longer than there is time for.
+        self.saving
+            .push(std::thread::spawn(move || picture.save(file).unwrap()));
+        if self.saving.len() > 8 {
+            self.saving.remove(0).join().unwrap();
+        }
         self.frames += 1;
-        std::thread::sleep(self.next.saturating_duration_since(Instant::now()));
-        self.next = Instant::now().max(self.next) + FRAME;
+        let now = Instant::now();
+        self.late += usize::from(now > self.next);
+        std::thread::sleep(self.next.saturating_duration_since(now));
+        self.next = now.max(self.next) + Duration::from_secs_f32(1.0 / RATE);
     }
 
     fn pause(&mut self, seconds: f32) {
-        for _ in 0..(seconds * 10.0) as usize {
+        for _ in 0..(seconds * RATE) as usize {
             self.frame();
         }
     }
@@ -45,7 +56,8 @@ impl Film {
         }
     }
 
-    fn go(&mut self, to: egui::Pos2, frames: usize) {
+    fn go(&mut self, to: egui::Pos2, seconds: f32) {
+        let frames = (seconds * RATE) as usize;
         let from = self.mouse;
         for i in 1..=frames {
             let t = i as f32 / frames as f32;
@@ -68,7 +80,7 @@ impl Film {
 
     fn click(&mut self, label: &str) {
         let at = self.h.get_by_label(label).rect().center();
-        self.go(at, 6);
+        self.go(at, 0.6);
         self.button(true);
         self.button(false);
         self.pause(0.4);
@@ -90,6 +102,8 @@ fn record_demo() {
         dir,
         frames: 0,
         next: Instant::now(),
+        late: 0,
+        saving: Vec::new(),
         mouse: egui::pos2(640.0, 420.0),
     };
     // Connect and change one parameter.
@@ -117,10 +131,13 @@ fn record_demo() {
     f.click("Start");
     f.until("captured", |a| a.shared.status == "Fast capture complete");
     f.pause(0.8);
-    f.go(egui::pos2(600.0, 330.0), 6);
+    f.go(egui::pos2(600.0, 330.0), 0.6);
     f.button(true);
-    f.go(egui::pos2(860.0, 470.0), 10);
+    f.go(egui::pos2(860.0, 470.0), 1.0);
     f.button(false);
     f.pause(2.5);
-    println!("{} pictures", f.frames);
+    for s in f.saving.drain(..) {
+        s.join().unwrap();
+    }
+    println!("{} pictures, {} late", f.frames, f.late);
 }
