@@ -8,6 +8,13 @@ Linux program to edit the parameters of JMC servo drives and plot live values.
 
 ![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
 
+> [!WARNING]
+> **Use this at your own risk.** It is an unofficial tool, not made or supported
+> by JMC, and comes without any warranty. Wrong parameters can make a motor move
+> unexpectedly, injure people, and damage the drive or the machine. Save the
+> drive's parameters first, keep clear of the machine, and have the emergency
+> stop within reach.
+
 **Needs:** Rust, an RS232 adapter, and the drive definitions from JMC's own
 program. They belong to JMC, so they are not part of this project. The first
 start asks for them, later they are under Options: the tool downloads
@@ -16,9 +23,9 @@ from the dealer Rocketronics and keeps only the definitions, or it uses a folder
 you already have.
 
 **Start:** `cargo run --release`, press Connect. It finds the adapter, baud
-rate and parity by itself; everything else is under Options. Drag a tab to put parameters
-beside the plot or into their own window. The port
-"Simulated drive" works without hardware.
+rate and parity by itself; everything else is under Options. The port
+"Simulated drive" works without hardware. Drag a tab to put parameters beside
+the plot or into their own window.
 
 **Status**
 - Made for iHSV V6 (JMC family 513). Reading and the fast capture work on an
