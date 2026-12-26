@@ -188,13 +188,23 @@ fn connects_on_start_if_wanted() {
     assert!(off.state().shared.link == Link::Down);
 
     // Ticking it does not connect right away, only the next start does.
+    click(&mut h, "Options");
     click(&mut h, "Connect on start");
     assert!(h.state().shared.link == Link::Down);
     let mut h = restart(h.state().settings.clone());
     wait(&mut h, "connects by itself", |a| {
         a.shared.status.contains("parameters read")
     });
+    // Can be switched off without disconnecting, unlike the connection itself.
+    click(&mut h, "Options");
     shot(&mut h, "17_connect_on_start.png");
+    click(&mut h, "Find automatically");
+    assert!(h.state().settings.search);
+    click(&mut h, "Connect on start");
+    assert!(!h.state().settings.connect_on_start);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Connect on start").is_none());
     // Disconnecting stays disconnected.
     click(&mut h, "Disconnect");
     wait(&mut h, "disconnect", |a| a.shared.link == Link::Down);

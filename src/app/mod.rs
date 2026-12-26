@@ -507,17 +507,11 @@ impl App {
                     }
                 }
             }
-            ui.checkbox(&mut self.settings.connect_on_start, "Connect on start")
-                .on_hover_text("Connect to the chosen port when this program starts");
-            ui.add_enabled_ui(down, |ui| {
-                let button = ui.selectable_label(self.show_options && down, "Options");
-                if button.clicked() {
-                    self.show_options = !self.show_options;
-                }
-                self.show_options &= down;
-                if !self.show_options {
-                    return;
-                }
+            let button = ui.selectable_label(self.show_options, "Options");
+            if button.clicked() {
+                self.show_options = !self.show_options;
+            }
+            if self.show_options {
                 // A window, not a menu: a menu closes as soon as one of the
                 // lists in it opens.
                 if ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -533,7 +527,7 @@ impl App {
                     .fixed_pos(button.rect.left_bottom() + egui::vec2(0.0, 8.0))
                     .show(ui.ctx(), |ui| self.connection_options(ui));
                 self.show_options &= open;
-            });
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut help = "JMC's drive definitions".to_owned();
                 if let Some(folder) = &self.settings.vendor_dir {
@@ -618,6 +612,13 @@ impl App {
     /// Everything that Connect normally finds out or that rarely changes.
     fn connection_options(&mut self, ui: &mut egui::Ui) {
         let mut drive_changed = false;
+        ui.checkbox(&mut self.settings.connect_on_start, "Connect on start")
+            .on_hover_text("Connect to the chosen port when this program starts");
+        ui.separator();
+        if self.shared.link != Link::Down {
+            ui.weak("Disconnect to change these");
+            ui.disable();
+        }
         egui::Grid::new("connection").num_columns(2).show(ui, |ui| {
             ui.label("Drive type");
             ui.add_enabled_ui(!self.params.has_edits(), |ui| {
