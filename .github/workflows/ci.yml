@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Robin Petereit
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the latest commit counts: a new push stops the run before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DEFINITIONS_CACHE: jmc-definitions-1
+
+jobs:
+  # Without the drive definitions most tests would skip themselves. They belong
+  # to JMC: kept in the cache, never uploaded as an artifact, which others could
+  # download. The cache also spares the dealer's server.
+  definitions:
+    name: Drive definitions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/cache@v6
+        id: cache
+        with:
+          path: jmc-files
+          key: ${{ env.DEFINITIONS_CACHE }}
+          enableCrossOsArchive: true
+      - name: Download
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jmc.zip" \
+            https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip
+          unzip -q "$RUNNER_TEMP/jmc.zip" '*/File/_*/English/*.xml' -d jmc-files
+
+  check:
+    name: Format and lints
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  build:
+    name: ${{ matrix.name }}
+    needs: definitions
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # One system failing says nothing about the others.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, program: jmc-servo-tool }
+          - { name: Windows, os: windows-latest, program: jmc-servo-tool.exe }
+          - { name: macOS, os: macos-latest, program: jmc-servo-tool }
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+      - name: Software graphics for the window tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - uses: actions/cache/restore@v6
+        with:
+          path: jmc-files
+          key: ${{ env.DEFINITIONS_CACHE }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Build
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo test --locked
+        env:
+          JMC_FILES: ${{ github.workspace }}/jmc-files
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jmc-servo-tool-${{ matrix.name }}
+          path: target/release/${{ matrix.program }}
+          if-no-files-found: error
+          retention-days: 14
