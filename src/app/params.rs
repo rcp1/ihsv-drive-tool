@@ -97,6 +97,28 @@ impl ParamsTab {
         self.file.is_some()
     }
 
+    /// Raw values the drive holds now, to be compared later.
+    pub fn snapshot(&self) -> Vec<Option<i32>> {
+        if self.source == Source::Drive {
+            self.values.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Settings that differ between two snapshots, as text.
+    pub fn changes(&self, before: &[Option<i32>], now: &[Option<i32>]) -> Vec<String> {
+        let pairs = self.params().iter().zip(before.iter().zip(now));
+        pairs
+            .filter(|(p, _)| !p.read_only && !p.unused)
+            .filter_map(|(p, (a, b))| {
+                let (a, b) = ((*a)?, (*b)?);
+                (a != b)
+                    .then(|| format!("{} {}: {} → {}", p.code, p.name, p.format(a), p.format(b)))
+            })
+            .collect()
+    }
+
     pub fn has_edits(&self) -> bool {
         !self.edits.is_empty()
     }

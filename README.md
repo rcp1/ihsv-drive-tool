@@ -31,6 +31,11 @@ works is described in `src/fast.rs`. Position, speed and torque have their own
 plots with a common time axis. Each signal has its units per division and bias,
 set by hand or automatically.
 
+**Compare:** "Keep as reference" leaves a triggered picture faintly behind the
+next ones, with peak and RMS of errors and torques before and after, and the
+parameters changed in between. Repeat the same move, and trigger on a command
+rather than on a noisy feedback.
+
 **One program at a time:** disconnect the adapter from a virtual machine first.
 Sharing the port loses data and has crashed VMware.
 

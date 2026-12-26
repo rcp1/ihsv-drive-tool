@@ -323,6 +323,72 @@ fn edit_write_and_compare() {
 }
 
 #[test]
+fn reference_shows_what_changed() {
+    let Some(mut h) = open() else { return };
+    connect(&mut h);
+    click(&mut h, "Plot");
+    let references = |h: &H| h.state().scope.test_references();
+    let capture = |h: &mut H| {
+        click(h, "Start");
+        wait(h, "capture", |a| a.shared.status == "Fast capture complete");
+    };
+    click(&mut h, "Fast capture");
+    // The command: ripple on the feedback also rises while braking.
+    h.state_mut().scope.test_fast(1, 500.0);
+    // Nothing to keep yet.
+    click(&mut h, "Keep as reference");
+    assert_eq!(references(&h), 0);
+    capture(&mut h);
+    click(&mut h, "Keep as reference");
+    assert_eq!(references(&h), 4);
+    assert!(h.query_by_label("Same parameters").is_some());
+
+    // Changed after the picture was made, so not part of it yet.
+    click(&mut h, "Parameters");
+    h.state_mut().params.test_edit("P02-03", "45.0");
+    h.run_steps(3);
+    click(&mut h, "Write 1 change…");
+    click(&mut h, "Write to drive");
+    wait(&mut h, "write", |a| {
+        !a.params.has_edits() && a.shared.status.contains("parameters read")
+    });
+    click(&mut h, "Plot");
+    assert!(h.query_by_label("Same parameters").is_some());
+    capture(&mut h);
+    h.event(egui::Event::PointerMoved(egui::pos2(900.0, 200.0)));
+    h.run_steps(4);
+    shot(&mut h, "20_reference.png");
+    let change = "P02-03 Speed feedforward gain: 30.0 → 45.0";
+    assert!(h.query_by_label(change).is_some());
+    assert!(h.query_by_label("Speed error [rpm]").is_some());
+
+    // Other signals have no reference; another trigger gives a warning.
+    let warned = |h: &H| h.query_by_label_contains("Made in another way").is_some();
+    assert!(!warned(&h));
+    h.state_mut().scope.test_fast(1, 600.0);
+    capture(&mut h);
+    assert!(warned(&h));
+    click(&mut h, "Torque loop");
+    // Its second signal is the speed.
+    h.state_mut().scope.test_fast(1, 500.0);
+    capture(&mut h);
+    assert!((1..4).contains(&references(&h)), "{}", references(&h));
+
+    // Live pictures are not mixed with fast ones.
+    click(&mut h, "Live values");
+    assert_eq!(references(&h), 0);
+    click(&mut h, "Trigger once");
+    h.state_mut().scope.test_window(1.0);
+    click(&mut h, "Start");
+    let done = |a: &App| a.scope.test_state() == (Mode::Single, State::Done);
+    wait(&mut h, "live capture", done);
+    click(&mut h, "Keep as reference");
+    assert_eq!(references(&h), 7);
+    click(&mut h, "Remove");
+    assert_eq!(references(&h), 0);
+}
+
+#[test]
 fn scope_rolls_and_triggers() {
     let Some(mut h) = open() else { return };
     connect(&mut h);

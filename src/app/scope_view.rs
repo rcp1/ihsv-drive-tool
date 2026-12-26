@@ -3,7 +3,9 @@
 
 //! Scope with live values or with the fast captures of the drive.
 
+use super::params::ParamsTab;
 use super::{Link, Picked, Shared, channel_label, theme};
+use crate::compare;
 use crate::fast::{self, Progress};
 use crate::model::{Channel, FastSignal};
 use crate::scope::{Edge, HISTORY, Mode, Sample, Scope, State, Trigger, to_csv};
@@ -125,6 +127,17 @@ enum Handle {
     Zero(u16),
 }
 
+/// A picture kept to compare later ones with.
+struct Reference {
+    fast: bool,
+    columns: Vec<Channel>,
+    picture: Vec<Sample>,
+    /// Parameters of the drive when it was made.
+    params: Vec<Option<i32>>,
+    /// How it was made. Pictures made in another way do not line up.
+    trigger: String,
+}
+
 pub struct ScopeTab {
     pub settings: ScopeSettings,
     channels: Vec<Channel>,
@@ -152,6 +165,7 @@ pub struct ScopeTab {
     before_zoom: BTreeMap<u16, View>,
     /// Left end of the time axis after zooming and moving.
     shown_from: f64,
+    shown_to: f64,
     /// Grabbed line and the plot it was grabbed in.
     drag: Option<(Handle, usize)>,
     hover: Option<Handle>,
@@ -167,6 +181,11 @@ pub struct ScopeTab {
     fast_columns: Vec<Channel>,
     fast_setup: Option<(fast::Setup, [f64; 4])>,
     progress: Option<Progress>,
+    reference: Option<Reference>,
+    /// A picture was finished and its parameters are not noted yet.
+    finished: bool,
+    /// Parameters of the drive when the picture on screen was made.
+    picture_params: Vec<Option<i32>>,
 }
 
 impl ScopeTab {
@@ -196,6 +215,7 @@ impl ScopeTab {
             zoom_to: None,
             before_zoom: BTreeMap::new(),
             shown_from: 0.0,
+            shown_to: 0.0,
             drag: None,
             hover: None,
             refit: true,
@@ -206,6 +226,9 @@ impl ScopeTab {
             fast_columns: Vec::new(),
             fast_setup: None,
             progress: None,
+            reference: None,
+            finished: false,
+            picture_params: Vec::new(),
         }
     }
 
@@ -220,6 +243,70 @@ impl ScopeTab {
         self.polled.clear();
         self.latest.clear();
         self.engine.clear();
+        self.reference = None;
+        self.picture_params.clear();
+    }
+
+    /// Remembers which parameters a new picture was made with.
+    pub fn note_params(&mut self, params: &ParamsTab) {
+        if std::mem::take(&mut self.finished) {
+            self.picture_params = params.snapshot();
+        }
+    }
+
+    /// Trigger and frequency of the picture on screen.
+    fn made_with(&self) -> String {
+        let name = |c: Option<&Channel>| c.map_or(String::new(), |c| c.name.clone());
+        if self.is_fast() {
+            let Some((s, factors)) = self.fast_setup else {
+                return String::new();
+            };
+            let slot = usize::from(s.trigger_slot);
+            let edge = if s.rising {
+                Edge::Rising
+            } else {
+                Edge::Falling
+            };
+            let level = f64::from(s.level) * factors[slot];
+            let name = name(self.fast_columns.get(slot));
+            format!("{name} {edge:?} {level:.1}, {}", frequency(s.step))
+        } else {
+            let t = &self.engine.trigger;
+            let name = name(self.polled.get(t.channel));
+            format!("{name} {:?} {:.1}", t.edge, t.level)
+        }
+    }
+
+    /// Whether there is a finished picture that lines up at a trigger.
+    fn can_keep(&self, picture: &[Sample]) -> bool {
+        self.triggered()
+            && picture.len() > 1
+            && !matches!(self.progress, Some(Progress::Reading(_)))
+    }
+
+    fn keep_reference(&mut self, picture: &[Sample]) {
+        self.reference = Some(Reference {
+            fast: self.is_fast(),
+            columns: self.columns().to_vec(),
+            picture: picture.to_vec(),
+            params: self.picture_params.clone(),
+            trigger: self.made_with(),
+        });
+        self.refit_scale = true;
+    }
+
+    /// The reference, if it belongs to the kind of picture on screen.
+    fn reference(&self) -> Option<&Reference> {
+        self.reference
+            .as_ref()
+            .filter(|r| r.fast == self.is_fast() && self.triggered())
+    }
+
+    /// The reference and its column for a signal on screen.
+    fn reference_of(&self, c: &Channel) -> Option<(&Reference, usize)> {
+        let r = self.reference()?;
+        let same = |o: &Channel| o.name == c.name && o.unit == c.unit;
+        Some((r, r.columns.iter().position(same)?))
     }
 
     /// Asks for all present values while the list is on screen.
@@ -269,8 +356,11 @@ impl ScopeTab {
         }
         self.latest.clone_from(&sample.values);
         // Samples keep coming after a capture and must not undo zooming.
-        let waiting = self.engine.state() != State::Done;
+        let before = self.engine.state();
+        let waiting = before != State::Done;
         self.engine.push(sample);
+        self.finished |= matches!(before, State::Armed | State::Triggered)
+            && matches!(self.engine.state(), State::Filling | State::Done);
         if waiting && self.engine.mode == Mode::Single && self.engine.state() == State::Done {
             self.refit = true;
         }
@@ -347,6 +437,7 @@ impl ScopeTab {
         self.refit_scale = true;
         self.progress = None;
         self.running = false;
+        self.finished = true;
         shared.info("Fast capture complete");
         if self.settings.fast.repeat {
             self.capture(shared);
@@ -453,7 +544,13 @@ impl ScopeTab {
                 if !v.auto || self.plot_of(v) != plot {
                     continue;
                 }
-                let values = || picture.iter().map(|s| s.values[i]);
+                // The reference must fit too.
+                let old = self.reference_of(c);
+                let old = || {
+                    old.iter()
+                        .flat_map(|(r, k)| r.picture.iter().map(|s| s.values[*k]))
+                };
+                let values = || picture.iter().map(|s| s.values[i]).chain(old());
                 addresses.push((c.address, v));
                 extents.push(Extent {
                     key: view::scale_key(&c.name, &c.unit),
@@ -634,7 +731,7 @@ impl ScopeTab {
         theme::trace(i)
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, shared: &mut Shared, params: &ParamsTab) {
         egui::Panel::left("scope_channels")
             .default_size(360.0)
             .size_range(260.0..=480.0)
@@ -670,6 +767,10 @@ impl ScopeTab {
             let picture = self.picture();
             self.header(ui, shared, &picture);
             self.follow_signals(&picture);
+            if self.reference().is_some() {
+                egui::Panel::bottom("comparison")
+                    .show(ui, |ui| self.comparison(ui, &picture, params));
+            }
             if self.cursors.is_some() {
                 egui::Panel::bottom("cursor_values").show(ui, |ui| self.cursor_table(ui, &picture));
             }
@@ -1041,6 +1142,14 @@ impl ScopeTab {
                 self.cursors = on.then(|| self.fresh_cursors(picture));
             }
             if ui
+                .add_enabled(self.can_keep(picture), egui::Button::new("Keep as reference"))
+                .on_hover_text("Shows this picture faintly behind the next ones, to compare them")
+                .on_disabled_hover_text("Needs a finished picture with a trigger, live or fast")
+                .clicked()
+            {
+                self.keep_reference(picture);
+            }
+            if ui
                 .add_enabled(!picture.is_empty(), egui::Button::new("Save CSV…"))
                 .clicked()
             {
@@ -1210,6 +1319,21 @@ impl ScopeTab {
         }
         .filter(|(a, b)| b - a > 5e-4);
         let mut lines = Vec::new();
+        // First, so the reference lies behind.
+        for (_, c, v) in &here {
+            if let Some((r, k)) = self.reference_of(c) {
+                let points: PlotPoints<'_> = r
+                    .picture
+                    .iter()
+                    .map(|s| [s.t, v.to_screen(s.values[k])])
+                    .collect();
+                lines.push(
+                    Line::new("", points)
+                        .color(self.color(c.address).gamma_multiply(0.45))
+                        .width(1.6),
+                );
+            }
+        }
         for (i, c, v) in &here {
             let points: PlotPoints<'_> = picture
                 .iter()
@@ -1310,6 +1434,7 @@ impl ScopeTab {
         self.move_lines(ui, &response.response, &response.transform, index, &zeros);
         self.select_area(ui, &response.response, &response.transform, index, &here);
         self.shown_from = response.transform.bounds().min()[0];
+        self.shown_to = response.transform.bounds().max()[0];
         // A strong border shows where each plot ends.
         ui.painter().rect_stroke(
             *response.transform.frame(),
@@ -1451,7 +1576,14 @@ impl ScopeTab {
                 egui::Stroke::new(1.0, theme::contrast(255)),
             );
             let d = usize::from(c.decimals);
-            line(format!("\n{value:.d$}  {}", c.name), color);
+            let old = self.reference_of(c).and_then(|(r, k)| {
+                let s = nearest(r.picture.iter(), sample.t)?;
+                Some(format!(" (was {:.d$})", s.values[k]))
+            });
+            line(
+                format!("\n{value:.d$}{}  {}", old.unwrap_or_default(), c.name),
+                color,
+            );
         }
         let galley = painter.layout_job(text);
         let size = galley.size() + egui::vec2(12.0, 8.0);
@@ -1585,6 +1717,93 @@ impl ScopeTab {
         };
         let at = |part: f64| self.origin() + a + (b - a) * part;
         (at(0.35), at(0.65))
+    }
+
+    /// How the picture differs from the reference, in numbers.
+    fn comparison(&mut self, ui: &mut egui::Ui, picture: &[Sample], params: &ParamsTab) {
+        let Some(r) = self.reference() else { return };
+        let shown = (self.shown_from, self.shown_to);
+        let time = compare::common(&r.picture, picture, shown);
+        let mut remove = false;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.strong("Compared with the reference");
+            if let Some((from, to)) = time {
+                ui.weak(format!("from {from:.3} to {to:.3} s"))
+                    .on_hover_text("Zoom in to compare only a part of the move");
+            }
+            remove = ui.small_button("Remove").clicked();
+        });
+        if r.trigger != self.made_with() {
+            ui.colored_label(
+                theme::warn(),
+                format!(
+                    "Made in another way, so the curves may not line up. Reference: {}",
+                    r.trigger
+                ),
+            );
+        }
+        let changes = params.changes(&r.params, &self.picture_params);
+        const SHOWN: usize = 3;
+        if changes.is_empty() {
+            ui.weak("Same parameters");
+        } else {
+            let more = match changes.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                n => format!("   and {n} more"),
+            };
+            let first = &changes[..changes.len().min(SHOWN)];
+            ui.label(format!("{}{more}", first.join("   ")))
+                .on_hover_text(changes.join("\n"));
+        }
+        let before = compare::measures(&r.columns);
+        let rows: Vec<_> = compare::measures(self.columns())
+            .into_iter()
+            .filter_map(|m| {
+                let old = before
+                    .iter()
+                    .find(|o| o.name == m.name && o.unit == m.unit)?;
+                let sizes = (old.size(&r.picture, time?)?, m.size(picture, time?)?);
+                Some((m, sizes))
+            })
+            .collect();
+        if rows.is_empty() {
+            ui.weak("Numbers need the position error, a torque, or speed command and feedback in both pictures");
+        } else {
+            egui::Grid::new("comparison_grid")
+                .num_columns(7)
+                .striped(true)
+                .show(ui, |ui| {
+                    for t in ["", "Peak before", "now", "", "RMS before", "now", ""] {
+                        ui.strong(t);
+                    }
+                    ui.end_row();
+                    for (m, (old, new)) in &rows {
+                        ui.label(format!("{} [{}]", m.name, m.unit));
+                        for (d, a, b) in [
+                            (m.decimals, old.peak, new.peak),
+                            (m.decimals + 1, old.rms, new.rms),
+                        ] {
+                            ui.monospace(format!("{a:.d$}"));
+                            ui.monospace(format!("{b:.d$}"));
+                            // Smaller is better for all of these.
+                            let (text, color) = match compare::change(a, b) {
+                                Some(c) if c <= -2.0 => (format!("{c:+.0} %"), theme::good()),
+                                Some(c) if c >= 2.0 => (format!("{c:+.0} %"), theme::warn()),
+                                Some(_) => ("same".into(), theme::soft()),
+                                None => (String::new(), theme::soft()),
+                            };
+                            ui.colored_label(color, text);
+                        }
+                        ui.end_row();
+                    }
+                });
+        }
+        ui.add_space(4.0);
+        if remove {
+            self.reference = None;
+            self.refit_scale = true;
+        }
     }
 
     fn cursor_table(&mut self, ui: &mut egui::Ui, picture: &[Sample]) {
@@ -1861,6 +2080,12 @@ impl ScopeTab {
     pub fn test_fast(&mut self, slot: usize, level: f64) {
         self.settings.fast.trigger_slot = slot;
         self.settings.fast.level = level;
+    }
+
+    /// Signals on screen that have a reference.
+    pub fn test_references(&self) -> usize {
+        let columns = self.columns().iter();
+        columns.filter(|c| self.reference_of(c).is_some()).count()
     }
 
     pub fn test_picture(&self) -> Vec<Sample> {

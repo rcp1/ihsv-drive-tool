@@ -388,6 +388,7 @@ impl App {
                 other => self.params.handle(other, &mut self.shared),
             }
         }
+        self.scope.note_params(&self.params);
         while let Ok(picked) = self.picked.try_recv() {
             let picked = match picked {
                 Picked::Downloaded(result) => {
@@ -803,7 +804,7 @@ impl eframe::App for App {
                 self.settings.hide_factory = self.params.hide_factory;
                 self.settings.hide_reserved = self.params.hide_reserved;
             }
-            Tab::Scope => self.scope.ui(ui, &mut self.shared),
+            Tab::Scope => self.scope.ui(ui, &mut self.shared, &self.params),
             Tab::Alarms => {
                 egui::CentralPanel::default().show(ui, |ui| self.alarms_tab(ui));
             }
