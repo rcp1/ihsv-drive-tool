@@ -24,6 +24,27 @@ fn vendor_files_load() {
     assert!(odd.is_empty(), "{odd:?}");
     assert_eq!(load_channels(&v6.monitor).unwrap().len(), 29);
     assert_eq!(load_alarms(&v6.alarms).unwrap().len(), 83);
+    // The texts of the main drive can be drawn without a Chinese font.
+    let mut texts = Vec::new();
+    for p in &f.params {
+        texts.extend([
+            &p.name,
+            &p.description,
+            &p.unit,
+            &p.effective,
+            &p.range_text,
+        ]);
+        texts.extend(p.options.iter().map(|o| &o.1));
+    }
+    let channels = load_channels(&v6.monitor).unwrap();
+    texts.extend(channels.iter().flat_map(|c| [&c.name, &c.unit, &c.about]));
+    let alarms = load_alarms(&v6.alarms).unwrap();
+    let parts = |a: &'_ Alarm| [&a.title, &a.reason, &a.check, &a.remedy].map(String::clone);
+    let alarms: Vec<_> = alarms.iter().flat_map(parts).collect();
+    texts.extend(&alarms);
+    let odd = |t: &&&String| t.chars().any(|c| c >= '\u{2e80}');
+    let odd: Vec<_> = texts.iter().filter(odd).collect();
+    assert!(odd.is_empty(), "{odd:?}");
     for t in &types {
         match ParamFile::load(&t.params) {
             Ok(f) => println!(

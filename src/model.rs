@@ -231,6 +231,31 @@ impl ParamFile {
     }
 }
 
+/// Text to show. JMC mixes Chinese full-width punctuation into English texts,
+/// which needs a Chinese font. Files are saved with their original text.
+fn readable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '，' | '、' => {
+                out.push(',');
+                if chars.peek().is_some_and(|n| !n.is_whitespace()) {
+                    out.push(' ');
+                }
+            }
+            '。' => out.push('.'),
+            '\u{3000}' => out.push(' '),
+            // The full-width copy of ASCII.
+            '\u{ff01}'..='\u{ff5e}' => {
+                out.push(char::from_u32(c as u32 - 0xfee0).unwrap_or(c));
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn read_param(group: &str, node: roxmltree::Node) -> Option<Param> {
     let f = fields(node);
     let address = parse_addr(pick(&f, &["address", "communication_address"])?)?;
@@ -268,17 +293,20 @@ fn read_param(group: &str, node: roxmltree::Node) -> Option<Param> {
     let value_node = node
         .children()
         .find(|c| ["current_value", "setting", "set"].contains(&plain_name(*c).as_str()))?;
-    let effective = pick(&f, &["effective_time"]).unwrap_or("").to_owned();
-    let read_only = effective.to_lowercase().contains("read only") || effective == "只读";
+    let effective = match pick(&f, &["effective_time"]).unwrap_or("") {
+        "只读" => "Read only".to_owned(),
+        other => readable(other),
+    };
+    let read_only = effective.to_lowercase().contains("read only");
     let options = match (f.get("selectvalueitem"), f.get("selectdescriptionitem")) {
         (Some(v), Some(d)) if v.contains('#') && v.split('#').count() == d.split('#').count() => v
             .split('#')
             .zip(d.split('#'))
-            .filter_map(|(v, d)| Some((parse_scaled(v, decimals).ok()?, d.trim().to_owned())))
+            .filter_map(|(v, d)| Some((parse_scaled(v, decimals).ok()?, readable(d.trim()))))
             .collect(),
         _ => Vec::new(),
     };
-    let name = pick(&f, &["name"]).unwrap_or("").to_owned();
+    let name = readable(pick(&f, &["name"]).unwrap_or(""));
     let unused = is_true(f.get("keep").copied())
         || matches!(
             name.trim().to_lowercase().as_str(),
@@ -293,13 +321,11 @@ fn read_param(group: &str, node: roxmltree::Node) -> Option<Param> {
         unused,
         description: pick(&f, &["description", "descritpion", "instruction"])
             .filter(|d| *d != "---")
-            .unwrap_or("")
-            .to_owned(),
+            .map_or(String::new(), readable),
         unit: f
             .get("unit")
             .filter(|u| **u != "---")
-            .unwrap_or(&"")
-            .to_string(),
+            .map_or(String::new(), |u| readable(u)),
         default: pick(
             &f,
             &[
@@ -311,9 +337,7 @@ fn read_param(group: &str, node: roxmltree::Node) -> Option<Param> {
         )
         .unwrap_or("")
         .to_owned(),
-        range_text: pick(&f, &["setting_range", "set_range"])
-            .unwrap_or("")
-            .to_owned(),
+        range_text: pick(&f, &["setting_range", "set_range"]).map_or(String::new(), readable),
         effective,
         address,
         signed: is_true(f.get("symbol").copied()) || min < 0,
@@ -420,9 +444,9 @@ pub fn load_channels(path: &Path) -> Result<Vec<Channel>, String> {
             let f = fields(n);
             Some(Channel {
                 code: f.get("display_serial_number")?.to_string(),
-                name: f.get("show_items")?.to_string(),
+                name: readable(f.get("show_items")?),
                 unit: clean_unit(f.get("unit").unwrap_or(&"")).to_owned(),
-                about: f.get("description").unwrap_or(&"").to_string(),
+                about: readable(f.get("description").unwrap_or(&"")),
                 address: parse_addr(f.get("correspondence_address")?)?,
                 wide: is_true(f.get("high_16-bit_byte").copied()),
                 signed: is_true(f.get("symbol").copied()),
@@ -452,7 +476,7 @@ pub fn load_alarms(path: &Path) -> Result<Vec<Alarm>, String> {
         .descendants()
         .filter_map(|n| {
             let f = fields(n);
-            let get = |k: &str| f.get(k).unwrap_or(&"").to_string();
+            let get = |k: &str| readable(f.get(k).unwrap_or(&""));
             Some(Alarm {
                 code: f.get("alarm_code")?.to_string(),
                 title: get("alarm_content"),
@@ -494,8 +518,8 @@ pub fn load_fast_signals(path: &Path) -> Result<Vec<FastSignal>, String> {
             };
             let signal = FastSignal {
                 id: f.get("address")?.parse().ok()?,
-                name: name.into(),
-                unit: unit.into(),
+                name: readable(name),
+                unit: readable(unit),
                 factor: f.get("dimension")?.trim_start_matches('*').parse().ok()?,
                 wide: *f.get("bytesize")? == "32",
             };
@@ -570,6 +594,12 @@ pub(crate) const SAMPLE: &str = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn punctuation_needs_no_chinese_font() {
+        assert_eq!(readable("Load（％）：１，2、 3。"), "Load(%):1, 2, 3.");
+        assert_eq!(readable("0.1° m² — ’ 设定"), "0.1° m² — ’ 设定");
+    }
 
     #[test]
     fn scaled_numbers() {
