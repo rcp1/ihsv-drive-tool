@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3f8be0"/>
+      <stop offset="1" stop-color="#1d4f94"/>
+    </linearGradient>
+  </defs>
+  <!-- Integrated servo: motor body, flange and shaft -->
+  <rect x="108" y="10" width="40" height="40" rx="7" fill="#c9d1db"/>
+  <rect x="20" y="38" width="216" height="26" rx="11" fill="#8f9aa8"/>
+  <rect x="28" y="56" width="200" height="190" rx="26" fill="url(#b)"/>
+  <!-- Screen with step response and trigger level -->
+  <rect x="48" y="78" width="160" height="146" rx="14" fill="#14171c"/>
+  <path d="M60 140H196" stroke="#ff4a3d" stroke-width="7" stroke-linecap="round"/>
+  <path d="M62 200H92C108 200 106 104 124 104C140 104 138 128 152 128C164 128 164 118 194 118"
+        fill="none" stroke="#ffd154" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

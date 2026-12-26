@@ -1,0 +1,994 @@
+//! Parameter table: read, stage changes, compare, write with confirmation.
+
+use super::{Link, Picked, Shared, theme};
+use crate::model::{Param, ParamFile};
+use crate::worker::{Command, Event};
+use eframe::egui::{self, RichText, TextEdit};
+use egui_extras::{Column, TableBuilder};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+
+#[derive(Clone, PartialEq, Eq, Default)]
+enum Source {
+    #[default]
+    Empty,
+    Drive,
+    File(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Show {
+    #[default]
+    All,
+    Changed,
+    Different,
+    NotDefault,
+}
+
+struct Comparison {
+    name: String,
+    values: Vec<Option<i32>>,
+}
+
+#[derive(Default)]
+pub struct ParamsTab {
+    file: Option<ParamFile>,
+    by_address: HashMap<u16, usize>,
+    source: Source,
+    /// The opened file. Saving keeps its text and changes edited values only.
+    opened: Option<ParamFile>,
+    values: Vec<Option<i32>>,
+    /// Registers the drive refused to read.
+    refused: HashSet<u16>,
+    /// Text typed by the user, by parameter index.
+    edits: BTreeMap<usize, String>,
+    comparison: Option<Comparison>,
+    selected: Option<usize>,
+    filter: String,
+    group: Option<String>,
+    show: Show,
+    unlocked: bool,
+    /// The question before unlocking is open.
+    ask_unlock: bool,
+    /// The user accepted the risk of the changes in the open dialog.
+    risk_accepted: bool,
+    /// Saved with the program settings.
+    pub hide_read_only: bool,
+    pub hide_factory: bool,
+    pub hide_reserved: bool,
+    confirm: bool,
+    progress: Option<(usize, usize)>,
+    writing: bool,
+    /// Written parameters that need a power cycle.
+    restart_needed: Vec<String>,
+}
+
+fn needs_restart(p: &Param) -> bool {
+    let e = p.effective.to_lowercase();
+    ["power on", "reboot", "re power", "repower"]
+        .iter()
+        .any(|t| e.contains(t))
+}
+
+/// Changing these can end the connection.
+fn affects_link(p: &Param) -> bool {
+    matches!(p.code.as_str(), "P00-21" | "P00-23")
+}
+
+impl ParamsTab {
+    pub fn new(file: Option<ParamFile>) -> Self {
+        let params = file.as_ref().map_or(&[][..], |f| &f.params);
+        Self {
+            by_address: params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.address, i))
+                .collect(),
+            values: vec![None; params.len()],
+            file,
+            ..Default::default()
+        }
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.file.is_some()
+    }
+
+    pub fn has_edits(&self) -> bool {
+        !self.edits.is_empty()
+    }
+
+    fn params(&self) -> &[Param] {
+        self.file.as_ref().map_or(&[], |f| &f.params)
+    }
+
+    fn locked(&self, p: &Param) -> bool {
+        p.read_only || p.unused || (p.authority > 0 && !self.unlocked)
+    }
+
+    pub fn simulated_registers(&self) -> Vec<(u16, u16)> {
+        self.params()
+            .iter()
+            .filter_map(|p| {
+                // Like a real drive: an unused entry returns its own number.
+                let value = p.unused.then_some(p.address);
+                Some((p.address, value.or(p.encode(p.file_value?).ok())?))
+            })
+            .collect()
+    }
+
+    pub fn start_session(&mut self) {
+        self.source = Source::Drive;
+        self.unlocked = false;
+        self.opened = None;
+        self.values.fill(None);
+        self.edits.clear();
+        self.refused.clear();
+        self.restart_needed.clear();
+    }
+
+    pub fn end_session(&mut self) {
+        self.progress = None;
+        self.writing = false;
+        self.confirm = false;
+    }
+
+    pub fn read_all(&mut self, shared: &mut Shared) {
+        // Unused entries only return their own number.
+        let used = self.params().iter().filter(|p| !p.unused);
+        let addresses: Vec<u16> = used.map(|p| p.address).collect();
+        self.refused.clear();
+        // Old numbers must not pass as fresh ones if the read stops halfway.
+        self.values.fill(None);
+        self.progress = Some((0, addresses.len()));
+        shared.send(Command::Read(addresses));
+    }
+
+    fn used_count(&self) -> usize {
+        self.params().iter().filter(|p| !p.unused).count()
+    }
+
+    pub fn handle(&mut self, event: Event, shared: &mut Shared) {
+        match event {
+            Event::Values(values) => {
+                for (address, word) in values {
+                    if let Some(&i) = self.by_address.get(&address) {
+                        let p = &self.params()[i];
+                        // A drive returns the register number for entries it
+                        // lacks. Ordinary settings may really have that value.
+                        if p.authority > 1 && word == address {
+                            self.refused.insert(address);
+                        } else {
+                            self.values[i] = Some(p.decode(word));
+                        }
+                    }
+                }
+            }
+            Event::Progress(done, total) => self.progress = Some((done, total)),
+            Event::ReadDone { failed } => {
+                self.progress = None;
+                self.refused.extend(failed.iter().map(|f| f.0));
+                let missing = self.refused.len();
+                let read = self.values.iter().flatten().count();
+                if read + missing < self.used_count() {
+                    // The worker already explained why it stopped.
+                    if !shared.is_error {
+                        shared.error("Reading stopped early");
+                    }
+                } else if !shared.is_error {
+                    let mut text = format!("{read} parameters read");
+                    if missing > 0 {
+                        text += &format!(", {missing} not available on this drive");
+                    }
+                    if !self.restart_needed.is_empty() {
+                        text += &format!(
+                            ". Switch the drive off and on to use {}",
+                            self.restart_needed.join(", ")
+                        );
+                    }
+                    shared.info(text);
+                }
+            }
+            Event::Written(address, _) => {
+                if let Some(&i) = self.by_address.get(&address) {
+                    self.edits.remove(&i);
+                    let p = &self.params()[i];
+                    if needs_restart(p) && !self.restart_needed.contains(&p.code) {
+                        let code = p.code.clone();
+                        self.restart_needed.push(code);
+                    }
+                }
+            }
+            Event::WriteDone { error } => {
+                self.writing = false;
+                match error {
+                    Some(e) => {
+                        shared.error(format!("Writing stopped at {}", self.name_register(&e)))
+                    }
+                    None => {
+                        shared.info("Written and checked. Reading everything again …");
+                        // Some settings, such as the rigidity level, change others.
+                        self.read_all(shared);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Replaces "register 0x00CB" with the parameter code.
+    fn name_register(&self, text: &str) -> String {
+        self.params()
+            .iter()
+            .find_map(|p| {
+                let register = format!("register 0x{:04X}", p.address);
+                text.contains(&register)
+                    .then(|| text.replace(&register, &p.code))
+            })
+            .unwrap_or_else(|| text.to_owned())
+    }
+
+    fn load_matching(&self, path: &Path) -> Result<ParamFile, String> {
+        let file = ParamFile::load(path)?;
+        let own = self.file.as_ref().ok_or("no drive type loaded")?;
+        if file.machine != own.machine {
+            return Err(format!(
+                "{} is for drive family {}, not {}",
+                path.display(),
+                file.machine,
+                own.machine
+            ));
+        }
+        Ok(file)
+    }
+
+    /// Values of another file in the order of our own list.
+    fn aligned(&self, other: &ParamFile) -> Vec<Option<i32>> {
+        let theirs: HashMap<_, _> = other
+            .params
+            .iter()
+            .map(|p| ((p.address, p.decimals), p))
+            .collect();
+        self.params()
+            .iter()
+            .map(|p| {
+                theirs
+                    .get(&(p.address, p.decimals))
+                    .filter(|o| o.code == p.code)
+                    .and_then(|o| o.file_value)
+            })
+            .collect()
+    }
+
+    pub fn open(&mut self, path: &Path, shared: &mut Shared) {
+        if shared.link != Link::Down || self.has_edits() {
+            shared.error("Disconnect and discard changes before opening a file");
+            return;
+        }
+        match self.load_matching(path) {
+            Ok(f) => {
+                self.values = self.aligned(&f);
+                self.source = Source::File(file_name(path));
+                self.opened = Some(f);
+                let missing = self.values.iter().filter(|v| v.is_none()).count();
+                if missing == 0 {
+                    shared.info(format!("Opened {}", path.display()));
+                } else {
+                    shared.error(format!(
+                        "Opened {}, but {missing} values are missing or not usable",
+                        path.display()
+                    ));
+                }
+            }
+            Err(e) => shared.error(e),
+        }
+    }
+
+    pub fn compare_with(&mut self, path: &Path, shared: &mut Shared) {
+        match self.load_matching(path) {
+            Ok(f) => {
+                self.comparison = Some(Comparison {
+                    name: file_name(path),
+                    values: self.aligned(&f),
+                });
+                self.show = Show::Different;
+                shared.info(format!(
+                    "{} differences to {}",
+                    self.differences().count(),
+                    file_name(path)
+                ));
+            }
+            Err(e) => shared.error(e),
+        }
+    }
+
+    fn differences(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.values.len()).filter(|&i| self.differs(i))
+    }
+
+    fn differs(&self, i: usize) -> bool {
+        let other = self.comparison.as_ref().and_then(|c| c.values[i]);
+        matches!((self.values[i], other), (Some(a), Some(b)) if a != b)
+    }
+
+    /// Stages the comparison values. Protected values are left alone.
+    fn stage_comparison(&mut self, shared: &mut Shared) {
+        let mut skipped = 0;
+        let mut staged = 0;
+        for i in self.differences().collect::<Vec<_>>() {
+            let p = &self.params()[i];
+            if self.locked(p) || affects_link(p) {
+                skipped += 1;
+                continue;
+            }
+            let text = p.format(
+                self.comparison
+                    .as_ref()
+                    .and_then(|c| c.values[i])
+                    .unwrap_or_default(),
+            );
+            self.edits.insert(i, text);
+            staged += 1;
+        }
+        shared.info(format!(
+            "{staged} values staged, {skipped} protected values skipped. Nothing is written yet."
+        ));
+    }
+
+    /// Why there is no complete set of values, if so.
+    fn incomplete(&self) -> Option<String> {
+        let missing = self
+            .params()
+            .iter()
+            .zip(&self.values)
+            .filter(|(p, v)| v.is_none() && !p.unused && !self.refused.contains(&p.address))
+            .count();
+        (missing > 0).then(|| format!("{missing} values are missing. Read all parameters first"))
+    }
+
+    pub fn save(&mut self, path: &Path, shared: &mut Shared) {
+        let result = if self.opened.is_some() {
+            self.save_opened(path)
+        } else {
+            self.save_drive(path)
+        };
+        match result {
+            Ok(text) => shared.info(text),
+            Err(text) => shared.error(text),
+        }
+    }
+
+    /// Saves an opened file with the edits. Everything else stays as it was.
+    fn save_opened(&mut self, path: &Path) -> Result<String, String> {
+        let mut edited = HashMap::new();
+        for (i, text) in &self.edits {
+            edited.insert(*i, self.params()[*i].parse_checked(text)?);
+        }
+        let file = self.opened.as_ref().ok_or("no file is open")?;
+        let values: Vec<_> = file
+            .params
+            .iter()
+            .map(|p| edited.get(self.by_address.get(&p.address)?).copied())
+            .collect();
+        let text = file.with_values(&values);
+        let saved = ParamFile::parse(text.clone())?;
+        write_file(path, &text)?;
+        self.values = self.aligned(&saved);
+        self.opened = Some(saved);
+        self.edits.clear();
+        self.source = Source::File(file_name(path));
+        Ok(format!("Saved {}", path.display()))
+    }
+
+    /// Saves what the drive holds, without unwritten changes.
+    fn save_drive(&self, path: &Path) -> Result<String, String> {
+        if let Some(why) = self.incomplete() {
+            return Err(why);
+        }
+        let file = self.file.as_ref().ok_or("no drive type loaded")?;
+        write_file(path, &file.with_values(&self.values))?;
+        let missing: Vec<_> = self
+            .params()
+            .iter()
+            .filter(|p| self.refused.contains(&p.address))
+            .map(|p| p.code.as_str())
+            .collect();
+        if !missing.is_empty() {
+            return Ok(format!(
+                "Saved {}. The drive does not have {} of the values; the file keeps JMC's examples there",
+                path.display(),
+                missing.len()
+            ));
+        }
+        Ok(format!("Saved {}", path.display()))
+    }
+
+    /// Rows to show, and how many matching rows the hide options remove.
+    fn visible(&self) -> (Vec<usize>, usize) {
+        let needle = self.filter.to_lowercase();
+        let (hidden, rows): (Vec<_>, Vec<_>) = self
+            .params()
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| {
+                let shown = match self.show {
+                    Show::All => true,
+                    Show::Changed => self.edits.contains_key(i),
+                    Show::Different => self.differs(*i),
+                    Show::NotDefault => {
+                        let default = crate::model::parse_scaled(&p.default, p.decimals).ok();
+                        matches!((self.values[*i], default), (Some(a), Some(b)) if a != b)
+                    }
+                };
+                shown
+                    && self.group.as_ref().is_none_or(|g| *g == p.group)
+                    && (needle.is_empty()
+                        || p.code.to_lowercase().contains(&needle)
+                        || p.name.to_lowercase().contains(&needle))
+            })
+            .partition(|(_, p)| {
+                (p.read_only && self.hide_read_only)
+                    || (p.authority > 0 && self.hide_factory)
+                    || (p.unused && self.hide_reserved)
+            });
+        (rows.into_iter().map(|(i, _)| i).collect(), hidden.len())
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+        egui::Panel::top("param_tools").show(ui, |ui| {
+            ui.add_space(3.0);
+            self.toolbar(ui, shared);
+            ui.add_space(3.0);
+        });
+        egui::Panel::right("param_detail")
+            .default_size(320.0)
+            .size_range(240.0..=520.0)
+            .show(ui, |ui| self.detail(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.table(ui));
+        if self.ask_unlock {
+            self.unlock_dialog(&ui.ctx().clone());
+        }
+        if self.confirm {
+            self.confirm_dialog(&ui.ctx().clone(), shared);
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+        let up = shared.link == Link::Up;
+        let busy = self.progress.is_some() || self.writing;
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(up && !busy, egui::Button::new("Read all")).clicked() {
+                shared.info("Reading …");
+                self.read_all(shared);
+            }
+            let bad = self.edits.iter().any(|(i, t)| self.params()[*i].parse_checked(t).is_err());
+            let text = format!("Write {}…", count(self.edits.len(), "change"));
+            let ready = up && !busy && !self.edits.is_empty() && !bad && self.source == Source::Drive;
+            if ui
+                .add_enabled(ready, theme::primary(&text))
+                .on_disabled_hover_text(if bad { "Correct the red values first" } else { "Connect and change a value first" })
+                .clicked()
+            {
+                self.confirm = true;
+                self.risk_accepted = false;
+            }
+            if ui.add_enabled(!self.edits.is_empty() && !busy, egui::Button::new("Discard changes")).clicked() {
+                self.edits.clear();
+            }
+            ui.separator();
+            if ui.add_enabled(shared.link == Link::Down && self.edits.is_empty(), egui::Button::new("Open…")).clicked() {
+                shared.dialog(shared.folders.params.clone(), |d| d.add_filter("JMC parameters", &["xml"]).pick_file(), Picked::OpenParams);
+            }
+            let saveable = !busy && (self.opened.is_some() || (self.source == Source::Drive && self.incomplete().is_none()));
+            if ui
+                .add_enabled(saveable, egui::Button::new("Save as…"))
+                .on_hover_text("Saves in JMC's format. For a connected drive: the values it holds now, without unwritten changes.")
+                .clicked()
+            {
+                shared.dialog(
+                    shared.folders.params.clone(),
+                    |d| d.add_filter("JMC parameters", &["xml"]).set_file_name("parameters.xml").save_file(),
+                    Picked::SaveParams,
+                );
+            }
+            if ui.add_enabled(self.source != Source::Empty, egui::Button::new("Compare…")).clicked() {
+                shared.dialog(shared.folders.params.clone(), |d| d.add_filter("JMC parameters", &["xml"]).pick_file(), Picked::CompareParams);
+            }
+            if self.comparison.is_some() {
+                if ui.add_enabled(!busy, egui::Button::new("Stage file values")).on_hover_text("Puts the different file values into the New column").clicked() {
+                    self.stage_comparison(shared);
+                }
+                if ui.button("End comparison").clicked() {
+                    self.comparison = None;
+                    self.show = Show::All;
+                }
+            }
+            ui.separator();
+            let mut unlocked = self.unlocked;
+            if ui.add_enabled(!self.writing, egui::Checkbox::new(&mut unlocked, "Unlock motor and factory data")).changed() {
+                if unlocked {
+                    self.ask_unlock = true;
+                } else {
+                    self.lock_again();
+                }
+            }
+            if let Some((done, total)) = self.progress {
+                ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).desired_width(120.0).text(format!("{done}/{total}")));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.filter)
+                    .hint_text("Search code or name")
+                    .desired_width(200.0),
+            );
+            let mut groups: Vec<String> = self.params().iter().map(|p| p.group.clone()).collect();
+            groups.dedup();
+            egui::ComboBox::from_id_salt("group")
+                .width(210.0)
+                .selected_text(self.group.clone().unwrap_or_else(|| "All groups".into()))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.group, None, "All groups");
+                    for g in groups {
+                        ui.selectable_value(&mut self.group, Some(g.clone()), g);
+                    }
+                });
+            ui.selectable_value(&mut self.show, Show::All, "All");
+            ui.selectable_value(&mut self.show, Show::Changed, "Changed");
+            ui.selectable_value(&mut self.show, Show::NotDefault, "Not default");
+            if self.comparison.is_some() {
+                ui.selectable_value(&mut self.show, Show::Different, "Different");
+            }
+            ui.separator();
+            ui.label("Hide:");
+            ui.checkbox(&mut self.hide_read_only, "Read-only");
+            ui.checkbox(&mut self.hide_factory, "Motor and factory data");
+            ui.checkbox(&mut self.hide_reserved, "Unused")
+                .on_hover_text("Entries in JMC's list that this drive does not have");
+            let hidden = self.visible().1;
+            if hidden > 0 {
+                ui.weak(format!("({hidden} hidden)"));
+            }
+        });
+    }
+
+    fn table(&mut self, ui: &mut egui::Ui) {
+        let (rows, _) = self.visible();
+        let value_title = match &self.source {
+            Source::Empty => "Value".to_owned(),
+            Source::Drive => "Drive".to_owned(),
+            Source::File(name) => name.clone(),
+        };
+        let other_title = self.comparison.as_ref().map(|c| c.name.clone());
+        let mut table = TableBuilder::new(ui)
+            .striped(true)
+            .sense(egui::Sense::click())
+            .column(Column::exact(64.0))
+            .column(Column::remainder().at_least(160.0).clip(true))
+            .column(
+                Column::initial(90.0)
+                    .at_least(60.0)
+                    .clip(true)
+                    .resizable(true),
+            )
+            .column(Column::exact(100.0));
+        if other_title.is_some() {
+            table = table.column(
+                Column::initial(100.0)
+                    .at_least(60.0)
+                    .clip(true)
+                    .resizable(true),
+            );
+        }
+        table
+            .column(
+                Column::initial(100.0)
+                    .at_least(40.0)
+                    .clip(true)
+                    .resizable(true),
+            )
+            .header(24.0, |mut h| {
+                let mut titles = vec!["Code", "Name", &value_title, "New"];
+                titles.extend(other_title.as_deref());
+                titles.push("Unit");
+                for t in titles {
+                    h.col(|ui| {
+                        ui.strong(t).on_hover_text(t);
+                    });
+                }
+            })
+            .body(|body| {
+                body.rows(26.0, rows.len(), |mut row| {
+                    let i = rows[row.index()];
+                    self.row(i, &mut row);
+                });
+            });
+    }
+
+    fn row(&mut self, i: usize, row: &mut egui_extras::TableRow<'_, '_>) {
+        let Some(p) = self.file.as_ref().map(|f| &f.params[i]) else {
+            return;
+        };
+        let locked = self.locked(p);
+        let value = self.values[i];
+        row.set_selected(self.selected == Some(i));
+        row.col(|ui| {
+            ui.monospace(&p.code);
+        });
+        row.col(|ui| {
+            ui.add(
+                egui::Label::new(p.name.replace('\n', " "))
+                    .selectable(false)
+                    .truncate(),
+            );
+        });
+        row.col(|ui| {
+            let text = match value {
+                Some(v) => p.format(v),
+                None if self.refused.contains(&p.address) => "n/a".into(),
+                None => "–".into(),
+            };
+            let text = RichText::new(text).monospace();
+            if value.is_some_and(|v| !p.within_limits(v)) {
+                ui.label(text.color(theme::bad()))
+                    .on_hover_text("Outside JMC's limits");
+            } else {
+                ui.label(text);
+            }
+        });
+        row.col(|ui| {
+            if p.unused {
+                ui.weak("unused");
+                return;
+            }
+            if p.read_only {
+                ui.weak("read only");
+                return;
+            }
+            if locked {
+                ui.weak("locked");
+                return;
+            }
+            let mut text = self.edits.get(&i).cloned().unwrap_or_default();
+            let error = if text.is_empty() {
+                None
+            } else {
+                p.parse_checked(&text).err()
+            };
+            let color = match (&error, text.is_empty()) {
+                (Some(_), _) => Some(theme::bad()),
+                (None, false) => Some(theme::warn()),
+                (None, true) => None,
+            };
+            let mut edit = TextEdit::singleline(&mut text)
+                .id(egui::Id::unique(("edit", p.address)))
+                .font(egui::TextStyle::Monospace)
+                .desired_width(84.0);
+            if let Some(color) = color {
+                edit = edit.text_color(color);
+            }
+            let mut response = ui.add_enabled(value.is_some() && !self.writing, edit);
+            if response.gained_focus() {
+                self.selected = Some(i);
+            }
+            if let Some(e) = &error {
+                response = response.on_hover_text(e);
+            }
+            if response.changed() {
+                let same = p.parse_checked(&text).is_ok_and(|v| Some(v) == value);
+                if text.trim().is_empty() || (same && !response.has_focus()) {
+                    self.edits.remove(&i);
+                } else {
+                    self.edits.insert(i, text);
+                }
+            } else if response.lost_focus()
+                && p.parse_checked(&text).is_ok_and(|v| Some(v) == value)
+            {
+                self.edits.remove(&i);
+            }
+        });
+        if let Some(c) = &self.comparison {
+            let text = c.values[i].map_or("–".into(), |v| p.format(v));
+            let text = RichText::new(text).monospace();
+            let text = if self.differs(i) {
+                text.color(theme::warn())
+            } else {
+                text
+            };
+            row.col(|ui| {
+                ui.label(text);
+            });
+        }
+        row.col(|ui| {
+            ui.weak(&p.unit);
+        });
+        if row.response().clicked() {
+            self.selected = Some(i);
+        }
+    }
+
+    fn detail(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        let Some((i, p)) = self
+            .selected
+            .and_then(|i| Some((i, self.params().get(i)?.clone())))
+        else {
+            ui.weak("Select a parameter to see its description.");
+            return;
+        };
+        let editable = !self.locked(&p) && self.values[i].is_some() && !self.writing;
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.heading(&p.code);
+                ui.label(RichText::new(&p.name).strong());
+                ui.add_space(4.0);
+                egui::Grid::new("facts").num_columns(2).show(ui, |ui| {
+                    let facts = [
+                        ("Now", self.values[i].map_or("–".into(), |v| p.format(v))),
+                        ("Default", p.default.clone()),
+                        ("Range", p.range_text.clone()),
+                        ("Active", p.effective.trim().to_owned()),
+                        ("Register", format!("0x{:04X}", p.address)),
+                    ];
+                    for (k, v) in facts {
+                        ui.weak(k);
+                        ui.add(egui::Label::new(v).wrap());
+                        ui.end_row();
+                    }
+                });
+                if self.values[i].is_some_and(|v| !p.within_limits(v)) {
+                    ui.colored_label(theme::bad(), "The present value is outside JMC's limits.");
+                }
+                if p.unused {
+                    ui.weak("This drive does not have this parameter.");
+                }
+                if p.authority > 0 {
+                    ui.colored_label(
+                        theme::bad(),
+                        "Motor or factory data. Wrong values can damage motor or drive.",
+                    );
+                }
+                if p.shutdown_setting {
+                    ui.colored_label(theme::warn(), "Change only while the motor is disabled.");
+                }
+                if !p.options.is_empty() {
+                    ui.add_space(6.0);
+                    let now = self
+                        .edits
+                        .get(&i)
+                        .and_then(|t| p.parse_checked(t).ok())
+                        .or(self.values[i]);
+                    for (value, label) in &p.options {
+                        if ui
+                            .add_enabled(
+                                editable,
+                                egui::RadioButton::new(now == Some(*value), label),
+                            )
+                            .clicked()
+                        {
+                            self.stage(i, *value);
+                        }
+                    }
+                }
+                if let Ok(d) = p.parse_checked(&p.default)
+                    && ui
+                        .add_enabled(
+                            editable && self.values[i] != Some(d),
+                            egui::Button::new("Stage default"),
+                        )
+                        .clicked()
+                {
+                    self.stage(i, d);
+                }
+                if !p.description.is_empty() {
+                    ui.separator();
+                    ui.label(&p.description);
+                }
+            });
+    }
+
+    fn stage(&mut self, i: usize, value: i32) {
+        if self.values[i] == Some(value) {
+            self.edits.remove(&i);
+        } else {
+            let text = self.params()[i].format(value);
+            self.edits.insert(i, text);
+        }
+    }
+
+    /// Locks protected parameters and drops changes made to them.
+    fn lock_again(&mut self) {
+        self.unlocked = false;
+        let params = self.file.as_ref().map_or(&[][..], |f| &f.params);
+        self.edits.retain(|i, _| params[*i].authority == 0);
+    }
+
+    fn unlock_dialog(&mut self, ctx: &egui::Context) {
+        let mut unlock = false;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("unlock")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Unlock motor and factory data?");
+            ui.add_space(4.0);
+            ui.colored_label(theme::bad(), "Wrong values can make the motor run away, overheat, or damage the drive.");
+            ui.label(
+                "These values describe the motor and the drive electronics. JMC sets them at the factory. \
+                 Save the present parameters to a file before you change any of them.",
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                close = ui.add(theme::primary("Keep locked")).clicked();
+                unlock = ui.button("Unlock").clicked();
+            });
+        });
+        if unlock {
+            self.unlocked = true;
+            // Otherwise unlocking would seem to do nothing.
+            self.hide_factory = false;
+        }
+        if unlock || close || response.should_close() {
+            self.ask_unlock = false;
+        }
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context, shared: &mut Shared) {
+        let changes: Vec<(usize, i32)> = self
+            .edits
+            .iter()
+            .filter_map(|(i, t)| Some((*i, self.params()[*i].parse_checked(t).ok()?)))
+            .collect();
+        let mut write = false;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.heading(format!(
+                "Write {} to the drive?",
+                count(changes.len(), "value")
+            ));
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("changes")
+                        .num_columns(4)
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (i, new) in &changes {
+                                let p = &self.params()[*i];
+                                ui.monospace(&p.code);
+                                ui.add_sized(
+                                    [250.0, 18.0],
+                                    egui::Label::new(p.name.replace('\n', " ")).truncate(),
+                                );
+                                ui.monospace(self.values[*i].map_or("?".into(), |v| p.format(v)));
+                                ui.label(
+                                    RichText::new(format!("→ {}", p.format(*new)))
+                                        .monospace()
+                                        .color(theme::warn()),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.add_space(6.0);
+            let any = |f: fn(&Param) -> bool| changes.iter().any(|(i, _)| f(&self.params()[*i]));
+            ui.label("Stop the machine first. New values can act at once and move the motor.");
+            if any(|p| p.shutdown_setting) {
+                ui.colored_label(
+                    theme::warn(),
+                    "Some values may only be changed while the motor is disabled.",
+                );
+            }
+            if any(needs_restart) {
+                ui.colored_label(
+                    theme::warn(),
+                    "Some values need the drive switched off and on.",
+                );
+            }
+            if any(affects_link) {
+                ui.colored_label(
+                    theme::warn(),
+                    "Baud rate or slave address changes. You may have to connect again.",
+                );
+            }
+            let codes = |f: fn(&Param) -> bool| -> String {
+                let list: Vec<_> = changes
+                    .iter()
+                    .map(|(i, _)| &self.params()[*i])
+                    .filter(|p| f(p))
+                    .map(|p| p.code.as_str())
+                    .collect();
+                list.join(", ")
+            };
+            let factory = codes(|p| p.authority > 0);
+            if !factory.is_empty() {
+                ui.colored_label(
+                    theme::bad(),
+                    format!(
+                        "Motor or factory data: {factory}. Wrong values can damage motor or drive."
+                    ),
+                );
+            }
+            let risky = !factory.is_empty();
+            let mut accepted = self.risk_accepted;
+            if risky {
+                ui.checkbox(
+                    &mut accepted,
+                    "I have a backup and want to change these values",
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                write = ui
+                    .add_enabled(!risky || accepted, theme::primary("Write to drive"))
+                    .clicked();
+                close = ui.button("Cancel").clicked();
+            });
+            accepted
+        });
+        self.risk_accepted = response.inner;
+        if write {
+            let words: Result<Vec<_>, String> = changes
+                .iter()
+                .map(|(i, v)| {
+                    let p = &self.params()[*i];
+                    Ok((p.address, p.encode(*v)?))
+                })
+                .collect();
+            match words {
+                Ok(words) => {
+                    self.writing = true;
+                    shared.info("Writing …");
+                    shared.send(Command::Write(words));
+                }
+                Err(e) => shared.error(e),
+            }
+        }
+        if write || close || response.should_close() {
+            self.confirm = false;
+        }
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("Cannot save {}: {e}", path.display()))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(test)]
+impl ParamsTab {
+    fn index(&self, code: &str) -> usize {
+        self.params().iter().position(|p| p.code == code).unwrap()
+    }
+
+    pub fn test_edit(&mut self, code: &str, text: &str) {
+        let i = self.index(code);
+        self.edits.insert(i, text.into());
+        self.selected = Some(i);
+    }
+
+    pub fn test_unlocked(&self) -> bool {
+        self.unlocked
+    }
+
+    pub fn test_find(&mut self, text: &str) {
+        self.filter = text.into();
+        self.selected = Some(self.index("P06-23"));
+    }
+
+    pub fn test_value(&self, code: &str) -> Option<String> {
+        let i = self.index(code);
+        self.values[i].map(|v| self.params()[i].format(v))
+    }
+}

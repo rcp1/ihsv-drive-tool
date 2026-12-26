@@ -1,0 +1,32 @@
+[package]
+name = "jmc-servo-tool"
+version = "0.1.0"
+edition = "2024"
+description = "Parameter editor and scope for JMC integrated servo drives"
+
+[lib]
+name = "jmc_servo_tool"
+
+[[bin]]
+name = "jmc-servo-tool"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", features = ["persistence"] }
+egui_extras = "0.38.1"
+egui_plot = "0.39.0"
+rfd = "0.18.0"
+roxmltree = "0.21.3"
+serde = { version = "1", features = ["derive"] }
+serialport = { version = "4.10.1", default-features = false }
+ureq = "3"
+zbus = "5.19.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+egui_system_font_provider = "0.38.1"
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

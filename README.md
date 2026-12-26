@@ -1,0 +1,41 @@
+# JMC Servo Tool
+
+Linux program to edit the parameters of JMC servo drives and plot live values.
+
+**Needs:** Rust, an RS232 adapter, and the drive definitions from JMC's own
+program. They belong to JMC, so they are not part of this project. "JMC files" at
+the top right gets them: it downloads
+[JMC's program](https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip)
+from the dealer Rocketronics and keeps only the definitions, or it uses a folder
+you already have.
+
+**Start:** `cargo run --release`, press Connect. It finds the adapter, baud
+rate and parity by itself; everything else is under Options. The port
+"Simulated drive" works without hardware.
+
+**Status**
+- Made for iHSV V6 (JMC family 513). Reading and the fast capture work on an
+  iHSV57 with firmware 604. Writing is tested with the simulated drive only.
+- Other families load, but some entries are left out.
+- The active alarm is not supported yet.
+
+**Plot:** "Live values" polls any channels slowly. "Fast capture" uses the
+drive's own memory: four signals, 1000 samples, up to 16 kHz. How it
+works is described in `src/fast.rs`. Position, speed and torque have their own
+plots with a common time axis. Each signal has its units per division and bias,
+set by hand or automatically.
+
+**One program at a time:** disconnect the adapter from a virtual machine first.
+Sharing the port loses data and has crashed VMware.
+
+**Safety:** nothing is written without confirmation. Each value is read back,
+and writing stops at the first problem. Motor and factory data are
+locked, and changing them needs extra consent. Save the
+parameters before changing them.
+
+**Record** what JMC's program sends, for decoding:
+`sudo python3 tools/record_usb.py FILE.pcap`.
+
+**Verify:** `cargo test`. It needs the definitions: downloaded with the tool, or
+`JMC_FILES=FOLDER`. With a drive, reading only:
+`JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`. Window pictures end up in `target/shots`.

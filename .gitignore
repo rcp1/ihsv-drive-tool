@@ -1,0 +1,3 @@
+/target
+# Raw USB traffic: large, and may contain other devices.
+/recordings
