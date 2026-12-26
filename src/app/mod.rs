@@ -5,6 +5,7 @@
 
 #[cfg(test)]
 mod demo;
+mod layout;
 mod params;
 mod scope_view;
 mod system_theme;
@@ -17,6 +18,8 @@ use crate::model::{self, Alarm, Channel, DriveType, ParamFile};
 use crate::sim::SimDrive;
 use crate::worker::{Command, Event, SerialConfig, Worker};
 use eframe::egui::{self, Color32, RichText};
+use egui_dock::DockState;
+use layout::Tab;
 use params::ParamsTab;
 use scope_view::{ScopeSettings, ScopeTab};
 use serde::{Deserialize, Serialize};
@@ -28,13 +31,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 const SIMULATED: &str = "Simulated drive";
 const AUTOMATIC: &str = "Automatic";
 const BAUD_RATES: [u32; 7] = [9600, 19200, 38400, 57600, 115_200, 128_000, 256_000];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Tab {
-    Parameters,
-    Scope,
-    Alarms,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Parity {
@@ -56,7 +52,7 @@ struct Settings {
     /// Try the usual baud rates and parities when connecting.
     search: bool,
     connect_on_start: bool,
-    tab: Tab,
+    layout: DockState<Tab>,
     theme: egui::ThemePreference,
     hide_read_only: bool,
     hide_factory: bool,
@@ -76,7 +72,7 @@ impl Default for Settings {
             slave: 1,
             search: true,
             connect_on_start: false,
-            tab: Tab::Parameters,
+            layout: layout::tabs(),
             theme: egui::ThemePreference::System,
             hide_read_only: true,
             hide_factory: true,
@@ -185,10 +181,13 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
-        let settings: Settings = cc
+        let mut settings: Settings = cc
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
+        if !layout::is_complete(&settings.layout) {
+            settings.layout = layout::tabs();
+        }
         let ctx = cc.egui_ctx.clone();
         // Tests always look the same.
         let system_dark = if cfg!(test) {
@@ -459,14 +458,6 @@ impl App {
             self.connect();
         }
         ui.horizontal(|ui| {
-            for (tab, name) in [
-                (Tab::Parameters, "Parameters"),
-                (Tab::Scope, "Plot"),
-                (Tab::Alarms, "Alarms"),
-            ] {
-                ui.selectable_value(&mut self.settings.tab, tab, RichText::new(name).size(15.0));
-            }
-            ui.separator();
             let down = self.shared.link == Link::Down;
             ui.add_enabled_ui(down, |ui| {
                 egui::ComboBox::from_id_salt("port")
@@ -596,6 +587,17 @@ impl App {
         })
         .response
         .on_hover_text("System follows the desktop's setting");
+        ui.horizontal(|ui| {
+            ui.label("Views");
+            if ui.button("One at a time").clicked() {
+                self.settings.layout = layout::tabs();
+            }
+            if ui.button("Side by side").clicked() {
+                self.settings.layout = layout::side_by_side();
+            }
+        })
+        .response
+        .on_hover_text("Tabs can also be dragged anywhere, or out into a window");
         ui.checkbox(&mut self.settings.connect_on_start, "Connect on start")
             .on_hover_text("Connect to the chosen port when this program starts");
         ui.separator();
@@ -794,20 +796,7 @@ impl eframe::App for App {
             });
             return;
         }
-        let listed = self.settings.tab == Tab::Scope && self.shared.link == Link::Up;
-        self.scope.request_overview(listed, &self.shared);
-        match self.settings.tab {
-            Tab::Parameters => {
-                self.params.ui(ui, &mut self.shared);
-                self.settings.hide_read_only = self.params.hide_read_only;
-                self.settings.hide_factory = self.params.hide_factory;
-                self.settings.hide_reserved = self.params.hide_reserved;
-            }
-            Tab::Scope => self.scope.ui(ui, &mut self.shared, &self.params),
-            Tab::Alarms => {
-                egui::CentralPanel::default().show(ui, |ui| self.alarms_tab(ui));
-            }
-        }
+        self.views(ui);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

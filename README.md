@@ -16,7 +16,8 @@ from the dealer Rocketronics and keeps only the definitions, or it uses a folder
 you already have.
 
 **Start:** `cargo run --release`, press Connect. It finds the adapter, baud
-rate and parity by itself; everything else is under Options. The port
+rate and parity by itself; everything else is under Options. Drag a tab to put parameters
+beside the plot or into their own window. The port
 "Simulated drive" works without hardware.
 
 **Status**

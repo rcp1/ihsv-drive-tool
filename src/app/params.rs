@@ -465,10 +465,19 @@ impl ParamsTab {
             self.toolbar(ui, shared);
             ui.add_space(3.0);
         });
-        egui::Panel::right("param_detail")
-            .default_size(320.0)
-            .size_range(240.0..=520.0)
-            .show(ui, |ui| self.detail(ui));
+        // Below the table where there is no room beside it.
+        if ui.available_width() < 760.0 {
+            egui::Panel::bottom("param_detail_below")
+                .resizable(true)
+                .default_size(ui.available_height() * 0.3)
+                .size_range(60.0..=(ui.available_height() * 0.5).max(60.0))
+                .show(ui, |ui| self.detail(ui));
+        } else {
+            egui::Panel::right("param_detail")
+                .default_size(320.0)
+                .size_range(240.0..=520.0)
+                .show(ui, |ui| self.detail(ui));
+        }
         egui::CentralPanel::default().show(ui, |ui| self.table(ui));
         if self.ask_unlock {
             self.unlock_dialog(&ui.ctx().clone());

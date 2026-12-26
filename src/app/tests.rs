@@ -256,8 +256,9 @@ fn edit_write_and_compare() {
     for box_ in ["Read-only", "Motor and factory data", "Unused"] {
         click(&mut h, box_);
     }
-    // With everything shown, P00-27 is further down than the window reaches.
-    assert_eq!(shown(&h)[..3], [true, true, true]);
+    // With everything shown, the last two are further down than the window reaches.
+    assert_eq!(shown(&h)[..2], [true, true]);
+    assert!(h.query_by_label_contains("hidden)").is_none());
     for box_ in ["Read-only", "Motor and factory data", "Unused"] {
         click(&mut h, box_);
     }
@@ -336,6 +337,58 @@ fn edit_write_and_compare() {
     assert!(!shared.is_error, "{}", shared.status);
     assert_eq!(params.test_value("P03-09").as_deref(), Some("8000"));
     std::fs::remove_file(saved).unwrap();
+}
+
+#[test]
+fn parameters_change_while_plotting() {
+    let Some(mut h) = open() else { return };
+    connect(&mut h);
+    click(&mut h, "Options");
+    click(&mut h, "Side by side");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    click(&mut h, "Position, speed, torque");
+    click(&mut h, "Start");
+    wait(&mut h, "plotting", |a| a.scope.test_picture().len() > 20);
+    // Both are on screen; the plot keeps its samples and runs on.
+    h.state_mut().params.test_edit("P02-03", "45.0");
+    h.run_steps(3);
+    shot(&mut h, "21_side_by_side.png");
+    click(&mut h, "Write 1 change…");
+    click(&mut h, "Write to drive");
+    wait(&mut h, "written", |a| {
+        !a.params.has_edits() && a.shared.status.contains("parameters read")
+    });
+    assert_eq!(
+        h.state().params.test_value("P02-03").as_deref(),
+        Some("45.0")
+    );
+    let last = |h: &H| h.state().scope.test_left_end();
+    let (_, oldest) = last(&h);
+    wait(&mut h, "still plotting", |a| {
+        a.scope.test_left_end().1 < oldest - 0.5
+    });
+    click(&mut h, "Stop");
+    // A view in its own window, also after a restart.
+    let path = h
+        .state()
+        .settings
+        .layout
+        .find_tab(&Tab::Parameters)
+        .unwrap();
+    let place = egui::Rect::from_min_size(egui::pos2(560.0, 180.0), egui::vec2(640.0, 520.0));
+    h.state_mut().settings.layout.detach_tab(path, place);
+    h.run_steps(5);
+    shot(&mut h, "22_window.png");
+    assert!(h.query_by_label("Read all").is_some());
+    assert!(h.query_by_label("Live values").is_some());
+    let mut again = restart(h.state().settings.clone());
+    again.run_steps(5);
+    assert!(again.query_by_label("Read all").is_some());
+    assert!(again.query_by_label("Live values").is_some());
+    click(&mut again, "Options");
+    click(&mut again, "One at a time");
+    assert!(again.query_by_label("Live values").is_none());
 }
 
 #[test]
