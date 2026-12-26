@@ -2,6 +2,7 @@
 name = "jmc-servo-tool"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Parameter editor and scope for JMC integrated servo drives"
 
 [lib]

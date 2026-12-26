@@ -39,3 +39,5 @@ parameters before changing them.
 **Verify:** `cargo test`. It needs the definitions: downloaded with the tool, or
 `JMC_FILES=FOLDER`. With a drive, reading only:
 `JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`. Window pictures end up in `target/shots`.
+
+**License:** [Apache 2.0](LICENSE), see also [NOTICE](NOTICE). Not affiliated with JMC.
