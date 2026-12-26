@@ -19,30 +19,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  DEFINITIONS_CACHE: jmc-definitions-1
 
 jobs:
-  # Without the drive definitions most tests would skip themselves. They belong
-  # to JMC: kept in the cache, never uploaded as an artifact, which others could
-  # download. The cache also spares the dealer's server.
-  definitions:
-    name: Drive definitions
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/cache@v6
-        id: cache
-        with:
-          path: jmc-files
-          key: ${{ env.DEFINITIONS_CACHE }}
-          enableCrossOsArchive: true
-      - name: Download
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jmc.zip" \
-            https://www.rocketronics.de/download/datasheet/iHSV/JmcServoStepperPcControl.zip
-          unzip -q "$RUNNER_TEMP/jmc.zip" '*/File/_*/English/*.xml' -d jmc-files
-
   check:
     name: Format and lints
     runs-on: ubuntu-latest
@@ -56,7 +34,6 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
-    needs: definitions
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -77,12 +54,30 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
-      - uses: actions/cache/restore@v6
-        with:
-          path: jmc-files
-          key: ${{ env.DEFINITIONS_CACHE }}
-          enableCrossOsArchive: true
-          fail-on-cache-miss: true
+      # They belong to JMC, so they are a secret and not part of the project:
+      # the iHSV ones as base64 of a tar.xz with `_513/English/*.xml`. Pull
+      # requests from forks do not get secrets; there most tests skip themselves.
+      - name: Drive definitions
+        shell: bash
+        env:
+          DEFINITIONS: ${{ secrets.JMC_DEFINITIONS }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          mkdir jmc-files
+          if [ -n "$DEFINITIONS" ]; then
+            # Python, because not every system's tar knows xz.
+            "$(command -v python3 || command -v python)" -c '
+          import base64, io, os, tarfile
+          data = io.BytesIO(base64.b64decode(os.environ["DEFINITIONS"]))
+          tarfile.open(fileobj=data, mode="r:xz").extractall("jmc-files", filter="data")
+          '
+            test -f jmc-files/_513/English/ParameterConfig_513_V6_English.xml
+          elif [ "$EVENT" = pull_request ]; then
+            echo "::warning::No drive definitions, most tests are skipped"
+          else
+            echo "::error::The secret JMC_DEFINITIONS is missing"
+            exit 1
+          fi
       - name: Build
         run: cargo build --release --locked
       - name: Test
