@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Drives the real window against the simulated drive, without a display.
 //! Pictures go to `target/shots`.
 

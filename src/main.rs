@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 use eframe::egui;
 use jmc_servo_tool::app::App;
 

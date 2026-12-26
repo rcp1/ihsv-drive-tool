@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Parameter table: read, stage changes, compare, write with confirmation.
 
 use super::{Link, Picked, Shared, theme};

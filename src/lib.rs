@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Drive access for JMC servo drives. Only `app` depends on the GUI.
 pub mod app;
 pub mod download;

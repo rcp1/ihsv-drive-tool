@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! The scope inside the drive: it samples up to 16 000 times per second into
 //! its own memory. Decoded from a recording of JMC's program and checked on an
 //! iHSV57 with firmware 604. It is set up through these registers only:

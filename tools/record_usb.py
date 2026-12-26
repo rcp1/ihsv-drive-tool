@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Robin Petereit
+# SPDX-License-Identifier: Apache-2.0
+
 """Record the USB traffic of one serial adapter, and of nothing else.
 
 Usage: sudo python3 record_usb.py OUTPUT.pcap [VENDOR:PRODUCT]

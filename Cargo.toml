@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Robin Petereit
+# SPDX-License-Identifier: Apache-2.0
+
 [package]
 name = "jmc-servo-tool"
 version = "0.1.0"

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Gets the drive definitions out of JMC's own program, which a dealer offers
 //! as a zip file. Only the English definition files are kept, no program.
 

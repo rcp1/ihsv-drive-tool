@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Checks against JMC's own files. Skipped if the vendor program is not there.
 use jmc_servo_tool::model::*;
 use std::path::Path;

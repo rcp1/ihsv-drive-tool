@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Vertical scaling as on an oscilloscope: every plot is ten divisions high
 //! and every signal has its own size and position in it.
 

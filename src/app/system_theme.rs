@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Dark or light setting of a Linux desktop. The window library does not know
 //! it, so it is read from the desktop's settings portal and followed.
 

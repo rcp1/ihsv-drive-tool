@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Scope with live values or with the fast captures of the drive.
 
 use super::{Link, Picked, Shared, channel_label, theme};

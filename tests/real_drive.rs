@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Reads from a real drive and makes one fast capture. Writes nothing but the
 //! scope setup. Runs only with the port given:
 //! `JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`

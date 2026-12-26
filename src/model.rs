@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! JMC's XML files: parameters, monitor registers and alarm texts.
 //!
 //! The files are read from the user's copy of the vendor software. Field names

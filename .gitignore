@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Robin Petereit
+# SPDX-License-Identifier: Apache-2.0
+
 /target
-# Raw USB traffic: large, and may contain other devices.
+# Raw USB traffic of the serial adapter, large.
 /recordings

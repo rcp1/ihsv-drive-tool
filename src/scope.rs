@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Trigger logic. It works on samples from any source.
 
 use serde::{Deserialize, Serialize};

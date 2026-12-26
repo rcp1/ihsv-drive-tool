@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! A simulated drive that speaks Modbus RTU, for tests and trying the program.
 
 use crate::fast;

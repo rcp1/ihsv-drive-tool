@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Robin Petereit
+// SPDX-License-Identifier: Apache-2.0
+
 //! Modbus RTU master: functions 3 (read), 6 (write one) and 16 (write several).
 
 use std::fmt;

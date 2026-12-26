@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: 2026 Robin Petereit
+SPDX-License-Identifier: Apache-2.0
+-->
 # JMC Servo Tool
 
 Linux program to edit the parameters of JMC servo drives and plot live values.
