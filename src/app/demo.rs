@@ -117,7 +117,7 @@ fn record_demo() {
     f.pause(1.0);
     f.click("Write to drive");
     f.until("written", |a| {
-        !a.params.has_edits() && a.shared.status.contains("parameters read")
+        !a.params.has_edits() && a.shared.status.contains("written and checked")
     });
     f.pause(0.8);
     // Watch live values.

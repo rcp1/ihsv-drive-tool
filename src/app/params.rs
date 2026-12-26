@@ -62,6 +62,10 @@ pub struct ParamsTab {
     confirm: bool,
     progress: Option<(usize, usize)>,
     writing: bool,
+    /// Written since the last confirmation.
+    written: Vec<usize>,
+    /// Values before the drive was asked what else the writing changed.
+    before_check: Option<Vec<Option<i32>>>,
     /// Written parameters that need a power cycle.
     restart_needed: Vec<String>,
 }
@@ -156,6 +160,8 @@ impl ParamsTab {
         self.progress = None;
         self.writing = false;
         self.confirm = false;
+        self.written.clear();
+        self.before_check = None;
     }
 
     pub fn read_all(&mut self, shared: &mut Shared) {
@@ -167,6 +173,72 @@ impl ParamsTab {
         self.values.fill(None);
         self.progress = Some((0, addresses.len()));
         shared.send(Command::Read(addresses));
+    }
+
+    /// Parameters the drive may change when these are written, such as the gains
+    /// that follow the rigidity level. JMC's descriptions name them.
+    fn related(&self, written: &[usize]) -> Vec<usize> {
+        let mut found = HashSet::new();
+        for p in self.params() {
+            let named = |q: &Param| q.code == p.code || p.description.contains(&q.code);
+            if written.iter().any(|&i| named(&self.params()[i])) {
+                found.extend((0..self.params().len()).filter(|&i| named(&self.params()[i])));
+            }
+        }
+        found.retain(|i| !written.contains(i) && !self.params()[*i].unused);
+        let mut found: Vec<_> = found.into_iter().collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// The worker has read back what it wrote; this reads what may have changed
+    /// with it. Everything would interrupt a running plot for too long.
+    fn check_related(&mut self, shared: &mut Shared) {
+        let related = self.related(&self.written);
+        self.before_check = Some(self.values.clone());
+        for &i in &related {
+            // Old numbers must not pass as fresh ones if the read fails.
+            self.values[i] = None;
+            let address = self.params()[i].address;
+            self.refused.remove(&address);
+        }
+        if related.is_empty() {
+            self.report_written(shared);
+        } else {
+            let addresses = related.iter().map(|&i| self.params()[i].address);
+            shared.send(Command::Read(addresses.collect()));
+        }
+    }
+
+    fn report_written(&mut self, shared: &mut Shared) {
+        let before = self.before_check.take().unwrap_or_default();
+        let written = std::mem::take(&mut self.written);
+        if shared.is_error {
+            return;
+        }
+        let list = |of: Vec<usize>| match of.len() {
+            1..=4 => {
+                let codes: Vec<_> = of.iter().map(|&i| self.params()[i].code.as_str()).collect();
+                codes.join(", ")
+            }
+            n => count(n, "parameter"),
+        };
+        let also: Vec<_> = (0..before.len())
+            .filter(|&i| before[i] != self.values[i])
+            .collect();
+        let mut text = format!("{} written and checked", list(written));
+        if !also.is_empty() {
+            text += &format!(". The drive also changed {}", list(also));
+        }
+        shared.info(text + &self.restart_hint());
+    }
+
+    fn restart_hint(&self) -> String {
+        if self.restart_needed.is_empty() {
+            return String::new();
+        }
+        let codes = self.restart_needed.join(", ");
+        format!(". Switch the drive off and on to use {codes}")
     }
 
     fn used_count(&self) -> usize {
@@ -200,22 +272,19 @@ impl ParamsTab {
                     if !shared.is_error {
                         shared.error("Reading stopped early");
                     }
+                } else if self.before_check.is_some() {
+                    self.report_written(shared);
                 } else if !shared.is_error {
                     let mut text = format!("{read} parameters read");
                     if missing > 0 {
                         text += &format!(", {missing} not available on this drive");
                     }
-                    if !self.restart_needed.is_empty() {
-                        text += &format!(
-                            ". Switch the drive off and on to use {}",
-                            self.restart_needed.join(", ")
-                        );
-                    }
-                    shared.info(text);
+                    shared.info(text + &self.restart_hint());
                 }
             }
             Event::Written(address, _) => {
                 if let Some(&i) = self.by_address.get(&address) {
+                    self.written.push(i);
                     self.edits.remove(&i);
                     let p = &self.params()[i];
                     if needs_restart(p) && !self.restart_needed.contains(&p.code) {
@@ -226,16 +295,10 @@ impl ParamsTab {
             }
             Event::WriteDone { error } => {
                 self.writing = false;
-                match error {
-                    Some(e) => {
-                        shared.error(format!("Writing stopped at {}", self.name_register(&e)))
-                    }
-                    None => {
-                        shared.info("Written and checked. Reading everything again …");
-                        // Some settings, such as the rigidity level, change others.
-                        self.read_all(shared);
-                    }
+                if let Some(e) = error {
+                    shared.error(format!("Writing stopped at {}", self.name_register(&e)));
                 }
+                self.check_related(shared);
             }
             _ => {}
         }
@@ -973,6 +1036,7 @@ impl ParamsTab {
             match words {
                 Ok(words) => {
                     self.writing = true;
+                    self.written.clear();
                     shared.info("Writing …");
                     shared.send(Command::Write(words));
                 }
@@ -1019,6 +1083,18 @@ impl ParamsTab {
     pub fn test_find(&mut self, text: &str) {
         self.filter = text.into();
         self.selected = Some(self.index("P06-23"));
+    }
+
+    pub fn test_address(&self, code: &str) -> u16 {
+        self.params()[self.index(code)].address
+    }
+
+    pub fn test_related(&self, code: &str) -> Vec<&str> {
+        let related = self.related(&[self.index(code)]);
+        related
+            .iter()
+            .map(|&i| self.params()[i].code.as_str())
+            .collect()
     }
 
     pub fn test_value(&self, code: &str) -> Option<String> {

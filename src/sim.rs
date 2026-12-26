@@ -16,6 +16,8 @@ pub struct SimDrive {
     out: VecDeque<u8>,
     /// Registers that acknowledge a write but keep their old value.
     pub stuck: Vec<u16>,
+    /// Writing the first register sets the second one to the same value.
+    pub linked: Option<(u16, u16)>,
     /// Longest read the drive accepts.
     pub max_read: u16,
     scope: [u16; 8],
@@ -31,6 +33,7 @@ impl SimDrive {
             start: Instant::now(),
             out: VecDeque::new(),
             stuck: Vec::new(),
+            linked: None,
             max_read: 125,
             scope: [0; 8],
             capture: None,
@@ -107,6 +110,9 @@ impl SimDrive {
                 }
             }
             return true;
+        }
+        if let Some((_, second)) = self.linked.filter(|l| l.0 == address) {
+            self.regs.insert(second, value);
         }
         if !self.regs.contains_key(&address) {
             return false;

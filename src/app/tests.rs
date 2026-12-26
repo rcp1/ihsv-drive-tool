@@ -289,7 +289,7 @@ fn edit_write_and_compare() {
     );
     click(&mut h, "Write to drive");
     wait(&mut h, "write", |a| {
-        !a.params.has_edits() && a.shared.status.contains("parameters read")
+        !a.params.has_edits() && a.shared.status.contains("written and checked")
     });
     assert_eq!(
         h.state().params.test_value("P02-03").as_deref(),
@@ -340,6 +340,49 @@ fn edit_write_and_compare() {
 }
 
 #[test]
+fn writing_reads_only_what_may_have_changed() {
+    let Some(mut h) = open() else { return };
+    // Gains that follow the rigidity level, as JMC describes it.
+    let related = |h: &H, code: &str| h.state().params.test_related(code).join(" ");
+    let gains = "P02-00 P02-01 P02-03 P02-04 P02-10 P02-11 P02-13 P02-14 P08-20";
+    assert_eq!(related(&h, "P01-03"), format!("P01-02 P01-04 {gains}"));
+    assert_eq!(related(&h, "P01-30"), "");
+
+    let address = |h: &H, code: &str| h.state().params.test_address(code);
+    let (level, gain) = (address(&h, "P01-03"), address(&h, "P02-00"));
+    let mut sim = SimDrive::new(h.state().params.simulated_registers());
+    sim.linked = Some((level, gain));
+    h.state().shared.send(Command::Attach(Box::new(sim), 1));
+    wait(&mut h, "read all", |a| {
+        a.shared.status.contains("parameters read")
+    });
+    for (code, value, status) in [
+        (
+            "P01-03",
+            "15",
+            "P01-03 written and checked. The drive also changed P02-00",
+        ),
+        ("P01-30", "60", "P01-30 written and checked"),
+    ] {
+        h.state_mut().params.test_edit(code, value);
+        h.run_steps(3);
+        click(&mut h, "Write 1 change…");
+        click(&mut h, "Write to drive");
+        wait(&mut h, "written", |a| a.shared.status.contains("checked"));
+        assert_eq!(h.state().shared.status, status);
+        assert_eq!(
+            h.state().params.test_value(code).as_deref(),
+            Some(value),
+            "{code}"
+        );
+    }
+    assert_eq!(
+        h.state().params.test_value("P02-00").as_deref(),
+        Some("1.5")
+    );
+}
+
+#[test]
 fn parameters_change_while_plotting() {
     let Some(mut h) = open() else { return };
     connect(&mut h);
@@ -357,7 +400,7 @@ fn parameters_change_while_plotting() {
     click(&mut h, "Write 1 change…");
     click(&mut h, "Write to drive");
     wait(&mut h, "written", |a| {
-        !a.params.has_edits() && a.shared.status.contains("parameters read")
+        !a.params.has_edits() && a.shared.status.contains("written and checked")
     });
     assert_eq!(
         h.state().params.test_value("P02-03").as_deref(),
@@ -419,7 +462,7 @@ fn reference_shows_what_changed() {
     click(&mut h, "Write 1 change…");
     click(&mut h, "Write to drive");
     wait(&mut h, "write", |a| {
-        !a.params.has_edits() && a.shared.status.contains("parameters read")
+        !a.params.has_edits() && a.shared.status.contains("written and checked")
     });
     click(&mut h, "Plot");
     assert!(h.query_by_label("Same parameters").is_some());
@@ -808,7 +851,7 @@ fn risky_changes_need_extra_consent() {
     click(&mut h, "I have a backup and want to change these values");
     click(&mut h, "Write to drive");
     wait(&mut h, "write", |a| {
-        !a.params.has_edits() && a.shared.status.contains("parameters read")
+        !a.params.has_edits() && a.shared.status.contains("written and checked")
     });
     assert_eq!(h.state().params.test_value("P00-05").as_deref(), Some("4"));
 
