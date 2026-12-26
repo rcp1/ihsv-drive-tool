@@ -520,12 +520,12 @@ impl App {
                     self.show_options = false;
                 }
                 let mut open = true;
-                egui::Window::new("Connection options")
+                egui::Window::new("Options")
                     .open(&mut open)
                     .collapsible(false)
                     .resizable(false)
                     .fixed_pos(button.rect.left_bottom() + egui::vec2(0.0, 8.0))
-                    .show(ui.ctx(), |ui| self.connection_options(ui));
+                    .show(ui.ctx(), |ui| self.options(ui));
                 self.show_options &= open;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -541,17 +541,6 @@ impl App {
                         ))
                         .on_hover_text(help);
                 });
-                use egui::ThemePreference::{Dark, Light, System};
-                egui::ComboBox::from_id_salt("theme")
-                    .width(70.0)
-                    .selected_text(format!("{:?}", self.settings.theme))
-                    .show_ui(ui, |ui| {
-                        for t in [System, Light, Dark] {
-                            ui.selectable_value(&mut self.settings.theme, t, format!("{t:?}"));
-                        }
-                    })
-                    .response
-                    .on_hover_text("Light or dark. System follows the desktop's setting");
             });
         });
     }
@@ -609,9 +598,18 @@ impl App {
         });
     }
 
-    /// Everything that Connect normally finds out or that rarely changes.
-    fn connection_options(&mut self, ui: &mut egui::Ui) {
+    /// Everything that rarely changes or that Connect normally finds out.
+    fn options(&mut self, ui: &mut egui::Ui) {
         let mut drive_changed = false;
+        ui.horizontal(|ui| {
+            use egui::ThemePreference::{Dark, Light, System};
+            ui.label("Theme");
+            for (theme, name) in [(System, "System"), (Light, "Light"), (Dark, "Dark")] {
+                ui.selectable_value(&mut self.settings.theme, theme, name);
+            }
+        })
+        .response
+        .on_hover_text("System follows the desktop's setting");
         ui.checkbox(&mut self.settings.connect_on_start, "Connect on start")
             .on_hover_text("Connect to the chosen port when this program starts");
         ui.separator();

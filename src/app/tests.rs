@@ -219,6 +219,11 @@ fn edit_write_and_compare() {
     click(&mut h, "Options");
     assert!(h.query_by_label("Find automatically").is_some());
     shot(&mut h, "1b_options.png");
+    for (name, wanted) in [("Light", egui::Theme::Light), ("Dark", egui::Theme::Dark)] {
+        click(&mut h, name);
+        assert_eq!(h.ctx.theme(), wanted);
+    }
+    click(&mut h, "System");
     // Each drive type can be chosen, and the options stay open for more.
     let original = h.state().settings.drive.clone();
     let other = h.state().types.iter().map(|t| t.label.clone());
