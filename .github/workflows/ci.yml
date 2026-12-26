@@ -87,7 +87,7 @@ jobs:
           JMC_FILES: ${{ github.workspace }}/jmc-files
       - uses: actions/upload-artifact@v7
         with:
-          name: jmc-servo-tool-${{ matrix.name }}
+          name: jmc-servo-tool-${{ matrix.name }}-${{ runner.arch }}
           path: target/release/${{ matrix.program }}
           if-no-files-found: error
           retention-days: 14
