@@ -121,8 +121,6 @@ impl Default for ScopeSettings {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Handle {
     Level,
-    A,
-    B,
     /// Zero mark of a signal at the left edge.
     Zero(u16),
 }
@@ -150,8 +148,6 @@ pub struct ScopeTab {
     overview: BTreeMap<u16, f64>,
     overview_on: bool,
     times: VecDeque<f64>,
-    /// Times in the recorded data, so rolling cursors move with the curves.
-    cursors: Option<(f64, f64)>,
     /// Time on the axis under the mouse, common to all plots.
     pointer: Option<f64>,
     /// When the fast capture was started.
@@ -207,7 +203,6 @@ impl ScopeTab {
             overview: BTreeMap::new(),
             overview_on: false,
             times: VecDeque::new(),
-            cursors: None,
             pointer: None,
             armed: None,
             area: None,
@@ -623,10 +618,6 @@ impl ScopeTab {
         if trigger != self.engine.trigger || s.mode != self.engine.mode {
             let reshaped = s.mode != self.engine.mode || s.window != self.engine.trigger.window;
             let rolling = s.mode == Mode::Roll && self.engine.mode == Mode::Roll;
-            if (s.mode == Mode::Roll) != (self.engine.mode == Mode::Roll) {
-                // Rolling and triggered pictures count time differently.
-                self.cursors = None;
-            }
             self.engine.trigger = trigger;
             self.engine.mode = s.mode;
             // Rolling data stays valid whatever the settings are.
@@ -648,10 +639,6 @@ impl ScopeTab {
             })
             .cloned()
             .collect();
-        if s.mode == Mode::Roll {
-            // The marked data is about to be forgotten.
-            self.cursors = None;
-        }
         self.engine.clear();
         self.times.clear();
         self.latest.clear();
@@ -679,15 +666,6 @@ impl ScopeTab {
             return 0.0;
         }
         self.engine.buffer().last().map_or(0.0, |s| s.t)
-    }
-
-    /// Values at a recorded time, also if it has left the screen.
-    fn values_at(&self, t: f64) -> Option<Vec<f64>> {
-        if !self.is_fast() && self.engine.mode == Mode::Roll {
-            nearest(self.engine.buffer(), t).map(|s| s.values.clone())
-        } else {
-            nearest(self.picture().iter(), t).map(|s| s.values.clone())
-        }
     }
 
     fn picture(&self) -> Vec<Sample> {
@@ -753,7 +731,6 @@ impl ScopeTab {
                     }
                     self.settings.use_fast = use_fast;
                     self.before_zoom.clear();
-                    self.cursors = None;
                     self.refit = true;
                 }
                 if use_fast {
@@ -770,9 +747,6 @@ impl ScopeTab {
             if self.reference().is_some() {
                 egui::Panel::bottom("comparison")
                     .show(ui, |ui| self.comparison(ui, &picture, params));
-            }
-            if self.cursors.is_some() {
-                egui::Panel::bottom("cursor_values").show(ui, |ui| self.cursor_table(ui, &picture));
             }
             self.plots(ui, &picture);
         });
@@ -1137,10 +1111,6 @@ impl ScopeTab {
                     self.refit = true;
                 }
             }
-            let mut on = self.cursors.is_some();
-            if ui.checkbox(&mut on, "Cursors").changed() {
-                self.cursors = on.then(|| self.fresh_cursors(picture));
-            }
             if ui
                 .add_enabled(self.can_keep(picture), egui::Button::new("Keep as reference"))
                 .on_hover_text("Shows this picture faintly behind the next ones, to compare them")
@@ -1179,18 +1149,15 @@ impl ScopeTab {
     }
 
     fn handle_position(&self, h: Handle) -> f64 {
-        match (h, self.cursors) {
-            (Handle::Level, _) => self
+        match h {
+            Handle::Level => self
                 .trigger_view()
                 .map_or(f64::NAN, |v| v.to_screen(self.level())),
-            (Handle::Zero(a), _) => self.view(a).map_or(f64::NAN, |v| v.bias.clamp(-HALF, HALF)),
-            (Handle::A, Some((a, _))) => a - self.origin(),
-            (Handle::B, Some((_, b))) => b - self.origin(),
-            _ => f64::NAN,
+            Handle::Zero(a) => self.view(a).map_or(f64::NAN, |v| v.bias.clamp(-HALF, HALF)),
         }
     }
 
-    /// One plot per quantity, with a common time axis and common cursors.
+    /// One plot per quantity, with a common time axis.
     fn plots(&mut self, ui: &mut egui::Ui, picture: &[Sample]) {
         let mut used: Vec<usize> = self
             .columns()
@@ -1356,9 +1323,7 @@ impl ScopeTab {
         let channel = self.columns().iter().find(|c| c.address == address);
         let unit = channel.map_or("", |c| c.unit.as_str());
         let trigger_name = format!("Trigger at {} {unit}", self.level());
-        let origin = self.origin();
         let zoom_to = self.zoom_to;
-        let cursors = self.cursors.map(|(a, b)| (a - origin, b - origin));
         let response = plot.show(ui, move |p| {
             if refit {
                 p.set_plot_bounds_x(x_range);
@@ -1419,14 +1384,6 @@ impl ScopeTab {
                         .color(theme::strong())
                         .width(2.0)
                         .style(LineStyle::dashed_loose()),
-                );
-            }
-            if let Some((a, b)) = cursors {
-                p.vline(VLine::new("", a).color(theme::strong()));
-                p.vline(
-                    VLine::new("", b)
-                        .color(theme::soft())
-                        .style(LineStyle::dashed_dense()),
                 );
             }
         });
@@ -1625,7 +1582,7 @@ impl ScopeTab {
         Some(self.plot_of(v))
     }
 
-    /// Lets the pointer grab the trigger level and the cursors.
+    /// Lets the pointer grab the trigger level and the zero marks.
     fn move_lines(
         &mut self,
         ui: &egui::Ui,
@@ -1639,19 +1596,12 @@ impl ScopeTab {
             let found = pointer.filter(|_| response.hovered()).and_then(|pos| {
                 let near = |h: &Handle| {
                     let at = self.handle_position(*h);
-                    let distance = match h {
-                        Handle::A | Handle::B => pos.x - transform.position_from_point_x(at),
-                        Handle::Level | Handle::Zero(_) => {
-                            pos.y - transform.position_from_point_y(at)
-                        }
-                    };
-                    distance.abs() < GRAB
+                    (pos.y - transform.position_from_point_y(at)).abs() < GRAB
                 };
                 let zeros = addresses.iter().map(|a| Handle::Zero(*a));
                 let at_edge = pos.x < transform.frame().left() + 14.0;
                 zeros
                     .filter(|_| at_edge)
-                    .chain([Handle::A, Handle::B])
                     .chain((self.level_plot() == Some(index)).then_some(Handle::Level))
                     .find(near)
             });
@@ -1659,13 +1609,8 @@ impl ScopeTab {
         } else if self.drag.is_none() && response.is_pointer_button_down_on() {
             self.drag = self.hover.map(|h| (h, index));
         }
-        if let Some(h) = self.drag.map(|d| d.0).or(self.hover) {
-            let icon = if matches!(h, Handle::Level | Handle::Zero(_)) {
-                egui::CursorIcon::ResizeVertical
-            } else {
-                egui::CursorIcon::ResizeHorizontal
-            };
-            ui.ctx().set_cursor_icon(icon);
+        if self.drag.is_some() || self.hover.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         let (Some((h, plot)), Some(pos)) = (self.drag, pointer) else {
             return;
@@ -1674,9 +1619,8 @@ impl ScopeTab {
             return;
         }
         let point = transform.value_from_position(pos);
-        let origin = self.origin();
-        match (h, self.cursors.as_mut()) {
-            (Handle::Zero(address), _) => {
+        match h {
+            Handle::Zero(address) => {
                 if let Some(v) = self.view(address) {
                     let bias = (point.y.clamp(-HALF, HALF) * 20.0).round() / 20.0;
                     self.set_view(
@@ -1690,7 +1634,7 @@ impl ScopeTab {
                     self.active = address;
                 }
             }
-            (Handle::Level, _) => {
+            Handle::Level => {
                 let Some(v) = self.trigger_view() else { return };
                 // Steps of a hundredth of a division, but no finer than 0.1.
                 let step = (v.div / 100.0).max(0.1);
@@ -1702,21 +1646,8 @@ impl ScopeTab {
                     self.settings.level = level;
                 }
             }
-            (Handle::A, Some(c)) => c.0 = point.x + origin,
-            (Handle::B, Some(c)) => c.1 = point.x + origin,
-            _ => {}
         }
         ui.ctx().request_repaint();
-    }
-
-    /// Both cursors well inside the picture.
-    fn fresh_cursors(&self, picture: &[Sample]) -> (f64, f64) {
-        let (a, b) = match (picture.first(), picture.last()) {
-            (Some(a), Some(b)) => (a.t, b.t),
-            _ => (-self.settings.window, 0.0),
-        };
-        let at = |part: f64| self.origin() + a + (b - a) * part;
-        (at(0.35), at(0.65))
     }
 
     /// How the picture differs from the reference, in numbers.
@@ -1804,57 +1735,6 @@ impl ScopeTab {
             self.reference = None;
             self.refit_scale = true;
         }
-    }
-
-    fn cursor_table(&mut self, ui: &mut egui::Ui, picture: &[Sample]) {
-        let Some((a, b)) = self.cursors else { return };
-        let (sa, sb) = (self.values_at(a), self.values_at(b));
-        let origin = self.origin();
-        let (a, b) = (a - origin, b - origin);
-        ui.add_space(4.0);
-        let dt = b - a;
-        let frequency = if dt == 0.0 {
-            String::new()
-        } else {
-            format!("   1/Δt = {:.2} Hz", 1.0 / dt.abs())
-        };
-        let shown = |t: f64| {
-            picture.first().is_some_and(|s| t >= s.t) && picture.last().is_some_and(|s| t <= s.t)
-        };
-        ui.horizontal(|ui| {
-            ui.monospace(format!(
-                "A = {a:.4} s   B = {b:.4} s   Δt = {dt:.4} s{frequency}"
-            ));
-            if !(shown(a) && shown(b)) && ui.small_button("Bring into view").clicked() {
-                self.cursors = Some(self.fresh_cursors(picture));
-            }
-        });
-        let (Some(sa), Some(sb)) = (sa, sb) else {
-            return;
-        };
-        // Two signals per row leave more room for the plots.
-        egui::Grid::new("cursor_grid")
-            .num_columns(8)
-            .striped(true)
-            .show(ui, |ui| {
-                for _ in 0..self.columns().len().min(2) {
-                    for t in ["Signal", "A", "B", "B − A"] {
-                        ui.strong(t);
-                    }
-                }
-                ui.end_row();
-                for (i, c) in self.columns().iter().enumerate() {
-                    let d = usize::from(c.decimals);
-                    ui.colored_label(self.color(c.address), &c.name);
-                    ui.monospace(format!("{:.d$}", sa[i]));
-                    ui.monospace(format!("{:.d$}", sb[i]));
-                    ui.monospace(format!("{:.d$}", sb[i] - sa[i]));
-                    if i % 2 == 1 {
-                        ui.end_row();
-                    }
-                }
-            });
-        ui.add_space(4.0);
     }
 }
 
@@ -2033,12 +1913,6 @@ fn view_controls(ui: &mut egui::Ui, id: u16, v: &mut View) -> bool {
 
 #[cfg(test)]
 impl ScopeTab {
-    /// Position of cursor A on the axis and the values it shows.
-    pub fn test_cursor(&self) -> (f64, Vec<f64>) {
-        let a = self.cursors.expect("cursors are on").0;
-        (a - self.origin(), self.values_at(a).expect("data"))
-    }
-
     pub fn test_ticked(&self) -> usize {
         self.settings.traces.len()
     }

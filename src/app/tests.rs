@@ -430,35 +430,24 @@ fn scope_rolls_and_triggers() {
     assert!(left >= oldest && left < oldest + 1.0, "{left} {oldest}");
     click(&mut h, "20 s");
     assert!(span(&h) > 3.5, "{}", span(&h));
-    // Cursors stay on the data they mark while it rolls on.
-    click(&mut h, "Cursors");
-    let before = h.state().scope.test_cursor();
-    let t = Instant::now();
-    wait(&mut h, "rolling on", |_| {
-        t.elapsed() > Duration::from_secs(1)
-    });
-    let after = h.state().scope.test_cursor();
-    assert_eq!(before.1, after.1);
-    assert!(after.0 < before.0 - 0.8, "{} {}", before.0, after.0);
     // The mouse reads the time it points to.
     h.event(egui::Event::PointerMoved(egui::pos2(900.0, 300.0)));
     h.run_steps(4);
     let t = h.state().scope.test_pointer().expect("mouse over a plot");
     assert!((-20.0..0.0).contains(&t), "{t}");
-    shot(&mut h, "6c_roll_cursors.png");
+    shot(&mut h, "6c_roll_mouse.png");
     click(&mut h, "Trigger once");
     h.state_mut().scope.test_window(2.0);
     wait(&mut h, "capture", |a| {
         a.scope.test_state() == (Mode::Single, State::Done)
     });
-    click(&mut h, "Cursors");
     h.run_steps(5);
-    h.event(egui::Event::PointerMoved(egui::pos2(900.0, 300.0)));
+    h.event(egui::Event::PointerMoved(egui::pos2(900.0, 400.0)));
     h.run_steps(4);
     shot(&mut h, "7_single.png");
     // The wheel zooms around the mouse, a double click undoes it.
     let time_at = |h: &mut H, x: f32| {
-        h.event(egui::Event::PointerMoved(egui::pos2(x, 300.0)));
+        h.event(egui::Event::PointerMoved(egui::pos2(x, 400.0)));
         h.run_steps(4);
         h.state().scope.test_pointer().expect("mouse over a plot")
     };
@@ -491,13 +480,13 @@ fn scope_rolls_and_triggers() {
     };
     let before = views(&h);
     let range = [600.0, 850.0].map(|x| time_at(&mut h, x));
-    button(&mut h, 600.0, 250.0, true);
+    button(&mut h, 600.0, 340.0, true);
     for x in [700.0, 800.0, 850.0] {
-        h.event(egui::Event::PointerMoved(egui::pos2(x, 320.0)));
+        h.event(egui::Event::PointerMoved(egui::pos2(x, 430.0)));
         h.run_steps(2);
     }
     shot(&mut h, "7c_rectangle.png");
-    button(&mut h, 850.0, 320.0, false);
+    button(&mut h, 850.0, 430.0, false);
     h.run_steps(4);
     let shown = time_at(&mut h, 1200.0) - time_at(&mut h, 900.0);
     let expected = (range[1] - range[0]) * 300.0 / 766.0;
@@ -508,7 +497,7 @@ fn scope_rolls_and_triggers() {
     shot(&mut h, "7d_zoomed_in.png");
     for pressed in [true, false, true, false] {
         h.event(egui::Event::PointerButton {
-            pos: egui::pos2(900.0, 300.0),
+            pos: egui::pos2(900.0, 400.0),
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
