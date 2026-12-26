@@ -88,7 +88,7 @@ pub fn common(a: &[Sample], b: &[Sample], shown: (f64, f64)) -> Option<(f64, f64
 
 /// Change in percent, if it can be told.
 pub fn change(before: f64, now: f64) -> Option<f64> {
-    (before.abs() > 1e-9).then(|| (now / before - 1.0) * 100.0)
+    (before.abs() > 1e-9).then_some((now / before - 1.0) * 100.0)
 }
 
 #[cfg(test)]
