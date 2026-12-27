@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Robin Petereit
 // SPDX-License-Identifier: Apache-2.0
 
+// No console window on Windows. Debug builds keep it for error messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eframe::egui;
 use ihsv_drive_tool::app::App;
 
