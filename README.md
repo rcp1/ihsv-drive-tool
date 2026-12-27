@@ -53,14 +53,6 @@ To see whether a change helped, press "Keep as reference" and repeat the same
 move. The old curves stay in the background, and the tool shows how much the
 errors went up or down.
 
-## What works
-
-The tool is made for the iHSV V6 (JMC family 513). Reading and plotting work on a
-real iHSV57 with firmware 604. Writing has only been tested with the simulated
-drive so far. Other JMC drives load, but some of their entries are missing.
-It also shows active alarms and can switch the motor off and on. That does not
-replace the emergency stop.
-
 ## License
 
 [Apache 2.0](LICENSE), see also [NOTICE](NOTICE).
