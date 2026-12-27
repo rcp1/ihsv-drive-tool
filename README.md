@@ -6,6 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 
 A small desktop program for setting up JMC servo drives. You can read and change
 the drive's parameters, and watch in a plot what the motor makes of them.
+It was tested with the JMC iHSV57 140 W servo.
 
 ![Change a parameter, watch live values, capture a move and zoom in](assets/demo.gif)
 
