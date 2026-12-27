@@ -132,6 +132,11 @@ impl Capture {
         })
     }
 
+    /// The drive is not handing over samples yet.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
     pub fn step(&mut self, master: &mut Master) -> Result<Progress, Error> {
         if self.waiting {
             self.waiting = master.read_retry(STATUS, 1)?[0] & READY == 0;

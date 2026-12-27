@@ -24,6 +24,13 @@ fn vendor_files_load() {
     assert!(odd.is_empty(), "{odd:?}");
     assert_eq!(load_channels(&v6.monitor).unwrap().len(), 29);
     assert_eq!(load_alarms(&v6.alarms).unwrap().len(), 83);
+    // The CI has only some of the files.
+    if v6.alarm_bits.is_file() {
+        let bits = load_alarm_bits(&v6.alarm_bits).unwrap();
+        assert_eq!(bits[&(2025, 0)], "AL.053");
+        assert_eq!(bits[&(2027, 11)], "AL.420");
+        assert!(!bits.contains_key(&(2025, 14)));
+    }
     // The texts of the main drive can be drawn without a Chinese font.
     let mut texts = Vec::new();
     for p in &f.params {

@@ -52,7 +52,8 @@ errors went up or down.
 The tool is made for the iHSV V6 (JMC family 513). Reading and plotting work on a
 real iHSV57 with firmware 604. Writing has only been tested with the simulated
 drive so far. Other JMC drives load, but some of their entries are missing.
-Showing the drive's active alarm is still to come.
+It also shows active alarms and can switch the motor off and on. That does not
+replace the emergency stop.
 
 ## License
 

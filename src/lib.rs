@@ -10,5 +10,6 @@ pub mod modbus;
 pub mod model;
 pub mod scope;
 pub mod sim;
+pub mod state;
 pub mod view;
 pub mod worker;

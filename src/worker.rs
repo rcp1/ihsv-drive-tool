@@ -7,6 +7,7 @@ use crate::fast;
 use crate::modbus::{Error, Master, Transport};
 use crate::model::Channel;
 use crate::scope::Sample;
+use crate::state::{self, DriveState};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,10 @@ pub enum Command {
     /// One capture with the scope inside the drive. Replaces live polling.
     Capture(fast::Setup),
     StopCapture,
+    /// From now on tell motor state and alarms about twice per second.
+    Watch,
+    Motor(bool),
+    ClearAlarms,
 }
 
 #[derive(Debug)]
@@ -76,6 +81,10 @@ pub enum Event {
     /// Values by register. Empty if the drive did not answer.
     Overview(Vec<(u16, f64)>),
     Fast(fast::Progress),
+    /// Missing if the drive did not answer.
+    State(Option<DriveState>),
+    /// Result of switching the motor or clearing the alarms.
+    Switched(Result<&'static str, String>),
     Error(String),
 }
 
@@ -97,6 +106,7 @@ impl Worker {
                 channels: Vec::new(),
                 overview: Vec::new(),
                 overview_due: Instant::now(),
+                state_due: None,
                 start: Instant::now(),
                 misses: 0,
                 capture: None,
@@ -114,6 +124,8 @@ struct State {
     channels: Vec<Channel>,
     overview: Vec<Channel>,
     overview_due: Instant,
+    /// Next look at motor and alarms, if wanted.
+    state_due: Option<Instant>,
     start: Instant,
     misses: u32,
     capture: Option<fast::Capture>,
@@ -151,23 +163,65 @@ impl State {
                 self.master.is_some() && (self.capture.is_some() || !self.channels.is_empty());
             let command = if polling {
                 rx.recv_timeout(Duration::ZERO)
-            } else if self.master.is_some() && !self.overview.is_empty() {
-                rx.recv_timeout(self.overview_due.saturating_duration_since(Instant::now()))
+            } else if let Some(due) = self.next_due() {
+                rx.recv_timeout(due.saturating_duration_since(Instant::now()))
             } else {
                 rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match command {
                 Ok(c) => self.handle(c),
+                Err(RecvTimeoutError::Timeout) if self.state_is_due() => self.read_state(),
                 Err(RecvTimeoutError::Timeout) if self.capture.is_some() => self.capture_step(),
                 Err(RecvTimeoutError::Timeout)
                     if !self.overview.is_empty() && Instant::now() >= self.overview_due =>
                 {
                     self.read_overview();
                 }
+                Err(RecvTimeoutError::Timeout) if self.channels.is_empty() => {}
                 Err(RecvTimeoutError::Timeout) => self.poll(),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.master.as_ref()?;
+        let overview = (!self.overview.is_empty()).then_some(self.overview_due);
+        overview.into_iter().chain(self.state_due).min()
+    }
+
+    fn state_is_due(&self) -> bool {
+        // Nothing gets between the samples of a finished capture.
+        self.capture.as_ref().is_none_or(fast::Capture::is_waiting)
+            && self.state_due.is_some_and(|due| Instant::now() >= due)
+    }
+
+    fn read_state(&mut self) {
+        let Some(master) = self.master.as_mut() else {
+            return;
+        };
+        let state = DriveState::read(master).ok();
+        self.tell_state(state);
+    }
+
+    fn tell_state(&mut self, state: Option<DriveState>) {
+        // Rarer while measuring, because every read delays the next sample.
+        let pause = if self.channels.is_empty() && state.is_some() {
+            500
+        } else {
+            1000
+        };
+        self.state_due = Some(Instant::now() + Duration::from_millis(pause));
+        self.send(Event::State(state));
+    }
+
+    fn switch(&mut self, action: impl FnOnce(&mut Master) -> state::Outcome) {
+        let Some(master) = self.master.as_mut() else {
+            return;
+        };
+        let (result, state) = action(master);
+        self.tell_state(state);
+        self.send(Event::Switched(result));
     }
 
     fn handle(&mut self, command: Command) {
@@ -214,6 +268,9 @@ impl State {
                 }
             }
             Command::StopCapture => self.stop_capture(),
+            Command::Watch => self.state_due = Some(Instant::now()),
+            Command::Motor(on) => self.switch(|m| state::switch_motor(m, on)),
+            Command::ClearAlarms => self.switch(state::clear_alarms),
         }
     }
 
@@ -221,6 +278,7 @@ impl State {
         self.channels.clear();
         self.overview.clear();
         self.capture = None;
+        self.state_due = None;
         let mut master = Master::new(link, slave, Duration::from_millis(300));
         let firmware = master.read_retry(IDENTITY, 5).ok().map(|id| id[1]);
         self.master = Some(master);

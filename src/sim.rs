@@ -5,6 +5,7 @@
 
 use crate::fast;
 use crate::modbus::{Transport, crc16, with_crc};
+use crate::state;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::time::Instant;
@@ -20,6 +21,9 @@ pub struct SimDrive {
     pub linked: Option<(u16, u16)>,
     /// Longest read the drive accepts.
     pub max_read: u16,
+    /// Active alarm bits.
+    pub alarms: [u16; state::ALARM_WORDS],
+    motor_off: bool,
     scope: [u16; 8],
     /// When the capture is complete, and its samples.
     capture: Option<(f64, VecDeque<[i32; 4]>)>,
@@ -35,6 +39,8 @@ impl SimDrive {
             stuck: Vec::new(),
             linked: None,
             max_read: 125,
+            alarms: [0; state::ALARM_WORDS],
+            motor_off: false,
             scope: [0; 8],
             capture: None,
         }
@@ -111,6 +117,17 @@ impl SimDrive {
             }
             return true;
         }
+        if [state::MOTOR_OFF, state::CLEAR].contains(&address) {
+            if self.stuck.contains(&address) {
+                return true;
+            }
+            if address == state::MOTOR_OFF {
+                self.motor_off = value == 1;
+            } else if value == 1 {
+                self.alarms = Default::default();
+            }
+            return true;
+        }
         if let Some((_, second)) = self.linked.filter(|l| l.0 == address) {
             self.regs.insert(second, value);
         }
@@ -125,7 +142,11 @@ impl SimDrive {
 
     fn live(&self, address: u16) -> Option<u16> {
         let t = self.start.elapsed().as_secs_f64();
-        let (rpm, torque) = Self::motion(t);
+        let (rpm, torque) = if self.motor_off {
+            (0.0, 0.0)
+        } else {
+            Self::motion(t)
+        };
         let ripple = (t * 311.0).sin();
         let wide = |v: f64, low: bool| {
             let v = v as i32 as u32;
@@ -143,8 +164,13 @@ impl SimDrive {
             0x0844 => word((torque + 3.0 * ripple) * 10.0),
             fast::STATUS => {
                 let ready = self.capture.as_ref().is_some_and(|c| t >= c.0);
-                0x0841 | if ready { fast::READY } else { 0 }
+                let ready = if ready { fast::READY } else { 0 };
+                let off = if self.motor_off { state::OFF_BIT } else { 0 };
+                0x0841 | ready | off
             }
+            0x07E5 if self.motor_off => 0,
+            0x07E5 => state::ON_BIT,
+            0x07E9..=0x07EF => self.alarms[usize::from(address - state::ALARMS)],
             0x0866 => 512,
             0x0867 | 0x0869 => 604,
             0x0868 | 0x086A => 0,

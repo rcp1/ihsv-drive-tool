@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod demo;
 mod layout;
+mod motor;
 mod params;
 mod scope_view;
 mod system_theme;
@@ -16,6 +17,7 @@ mod theme;
 use crate::download;
 use crate::model::{self, Alarm, Channel, DriveType, ParamFile};
 use crate::sim::SimDrive;
+use crate::state::DriveState;
 use crate::worker::{Command, Event, SerialConfig, Worker};
 use eframe::egui::{self, Color32, RichText};
 use egui_dock::DockState;
@@ -23,6 +25,7 @@ use layout::Tab;
 use params::ParamsTab;
 use scope_view::{ScopeSettings, ScopeTab};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -173,6 +176,9 @@ pub struct App {
     firmware: Option<u16>,
     types: Vec<DriveType>,
     alarms: Vec<Alarm>,
+    alarm_bits: HashMap<(u16, u8), String>,
+    drive_state: Option<DriveState>,
+    ask: Option<motor::Ask>,
     alarm_filter: String,
     params: ParamsTab,
     scope: ScopeTab,
@@ -219,6 +225,9 @@ impl App {
             system_dark,
             types: Vec::new(),
             alarms: Vec::new(),
+            alarm_bits: HashMap::new(),
+            drive_state: None,
+            ask: None,
             alarm_filter: String::new(),
             params: ParamsTab::default(),
             scope: ScopeTab::new(settings.scope.clone()),
@@ -270,6 +279,8 @@ impl App {
             problems.push(e);
             Vec::new()
         });
+        // Without the names an alarm still shows its register and bit.
+        self.alarm_bits = model::load_alarm_bits(&t.alarm_bits).unwrap_or_default();
         self.params = ParamsTab::new(template);
         self.params.hide_read_only = self.settings.hide_read_only;
         self.params.hide_factory = self.settings.hide_factory;
@@ -366,6 +377,10 @@ impl App {
                 Event::Connected { firmware } => {
                     self.shared.link = Link::Up;
                     self.firmware = firmware;
+                    self.drive_state = None;
+                    if self.can_switch() {
+                        self.shared.send(Command::Watch);
+                    }
                     self.params.start_session();
                     self.params.read_all(&mut self.shared);
                 }
@@ -373,7 +388,11 @@ impl App {
                     self.shared.link = Link::Down;
                     self.params.end_session();
                     self.scope.stopped();
-                    if !self.shared.is_error {
+                    let state = self.drive_state.take();
+                    if state.and_then(|s| s.motor_on()) == Some(false) {
+                        self.shared
+                            .error("Not connected. The motor is still switched off");
+                    } else if !self.shared.is_error {
                         self.shared.info("Not connected");
                     }
                 }
@@ -383,6 +402,9 @@ impl App {
                 }
                 Event::Sample(sample) => self.scope.push(sample),
                 Event::Overview(values) => self.scope.set_overview(values),
+                Event::State(state) => self.drive_state = state,
+                Event::Switched(Ok(text)) => self.shared.info(text),
+                Event::Switched(Err(text)) => self.shared.error(text),
                 Event::Fast(progress) => self.scope.fast_progress(progress, &mut self.shared),
                 other => self.params.handle(other, &mut self.shared),
             }
@@ -498,6 +520,8 @@ impl App {
                     }
                 }
             }
+            self.motor_button(ui);
+            ui.separator();
             let button = ui.selectable_label(self.show_options, "Options");
             if button.clicked() {
                 self.show_options = !self.show_options;
@@ -695,6 +719,7 @@ impl App {
                     ui.colored_label(theme::bad(), text);
                 }
             }
+            self.motor_status(ui);
             ui.separator();
             let status = RichText::new(&self.shared.status);
             ui.label(if self.shared.is_error {
@@ -706,15 +731,14 @@ impl App {
     }
 
     fn alarms_tab(&mut self, ui: &mut egui::Ui) {
+        self.active_alarm_list(ui);
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.alarm_filter)
                     .hint_text("Search code or text")
                     .desired_width(260.0),
             );
-            ui.weak(
-                "Reference list. This program cannot read the active alarm from the drive yet.",
-            );
+            ui.weak("All alarms of this drive");
         });
         ui.add_space(6.0);
         let needle = self.alarm_filter.to_lowercase();
@@ -731,16 +755,7 @@ impl App {
                     egui::CollapsingHeader::new(format!("{}   {}", a.code, a.title))
                         .id_salt(&a.code)
                         .show(ui, |ui| {
-                            for (label, text) in [
-                                ("Reason", &a.reason),
-                                ("Check", &a.check),
-                                ("Remedy", &a.remedy),
-                            ] {
-                                if !text.is_empty() {
-                                    ui.label(RichText::new(label).strong());
-                                    ui.label(text);
-                                }
-                            }
+                            motor::explain(ui, a);
                         });
                 }
             });
@@ -797,6 +812,7 @@ impl eframe::App for App {
             return;
         }
         self.views(ui);
+        self.ask_dialog(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

@@ -865,3 +865,60 @@ fn risky_changes_need_extra_consent() {
     click(&mut h, unlock);
     assert!(!h.state().params.has_edits() && !h.state().params.test_unlocked());
 }
+
+#[test]
+fn motor_and_alarms() {
+    let Some(mut h) = open() else { return };
+    let mut sim = SimDrive::new(h.state().params.simulated_registers());
+    sim.alarms[2] = 1 << 11;
+    sim.alarms[6] = 1 << 15;
+    // The CI does not have the file with the names.
+    h.state_mut()
+        .alarm_bits
+        .insert((2027, 11), "AL.420".to_owned());
+    h.state().shared.send(Command::Attach(Box::new(sim), 1));
+    let motor = |a: &App| a.drive_state.and_then(|s| s.motor_on());
+    wait(&mut h, "state", |a| {
+        motor(a) == Some(true) && a.shared.status.contains("parameters read")
+    });
+    click(&mut h, "Alarms");
+    assert!(h.query_by_label("Motor on").is_some());
+    assert!(
+        h.query_by_label("Unknown alarm (register 2031, bit 15)")
+            .is_some()
+    );
+    shot(&mut h, "18_active_alarm.png");
+
+    // Clearing asks first, and Cancel sends nothing.
+    click(&mut h, "Clear alarms");
+    shot(&mut h, "19_clear_alarms.png");
+    click(&mut h, "Cancel");
+    assert_eq!(h.state().drive_state.unwrap().active().count(), 2);
+    click(&mut h, "Clear alarms");
+    click(&mut h, "Clear");
+    wait(&mut h, "cleared", |a| a.shared.status == "Alarms cleared");
+    assert!(h.query_by_label("No active alarm").is_some());
+
+    // Off at once, on only after a question.
+    click(&mut h, "Switch motor off");
+    wait(&mut h, "off", |a| motor(a) == Some(false));
+    assert!(h.query_by_label("Motor off").is_some());
+    click(&mut h, "Switch motor on");
+    shot(&mut h, "20_motor_on.png");
+    assert_eq!(motor(h.state()), Some(false));
+    click(&mut h, "Switch on");
+    wait(&mut h, "on", |a| motor(a) == Some(true));
+
+    // The state also comes while live values are measured.
+    click(&mut h, "Plot");
+    click(&mut h, "Start");
+    h.state_mut().drive_state = None;
+    wait(&mut h, "state beside live values", |a| {
+        motor(a) == Some(true)
+    });
+    click(&mut h, "Switch motor off");
+    wait(&mut h, "off", |a| motor(a) == Some(false));
+    click(&mut h, "Disconnect");
+    wait(&mut h, "disconnected", |a| a.shared.link == Link::Down);
+    assert!(h.state().shared.status.contains("still switched off"));
+}

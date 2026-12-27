@@ -6,7 +6,7 @@
 //! The files are read from the user's copy of the vendor software. Field names
 //! differ between drive families, so every field is looked up by its aliases.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -528,6 +528,25 @@ pub fn load_fast_signals(path: &Path) -> Result<Vec<FastSignal>, String> {
         .collect())
 }
 
+/// Alarm codes by register and bit. JMC's `Register25` is register 2025.
+pub fn load_alarm_bits(path: &Path) -> Result<HashMap<(u16, u8), String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let number = |n: roxmltree::Node, prefix| -> Option<u16> {
+        n.tag_name().name().strip_prefix(prefix)?.parse().ok()
+    };
+    Ok(doc
+        .descendants()
+        .filter_map(|n| {
+            let register = 2000 + number(n.parent()?, "Register")?;
+            let code = n.text()?.trim();
+            // JMC calls unused bits "Kp" and a number.
+            code.starts_with("AL.")
+                .then_some(((register, number(n, "bit")? as u8), code.to_owned()))
+        })
+        .collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct DriveType {
     pub label: String,
@@ -535,6 +554,8 @@ pub struct DriveType {
     pub monitor: PathBuf,
     pub fast: PathBuf,
     pub alarms: PathBuf,
+    /// Which bit of which register stands for which alarm.
+    pub alarm_bits: PathBuf,
 }
 
 /// Lists the English drive definitions below the vendor's `File` folder.
@@ -560,6 +581,7 @@ pub fn list_drive_types(file_dir: &Path) -> Vec<DriveType> {
                 monitor: dir.join(format!("MonitorConfig_{id}_English.xml")),
                 fast: dir.join(format!("ScopeConfig_{id}_English.xml")),
                 alarms: dir.join(format!("WarnInformation_{id}_English.xml")),
+                alarm_bits: dir.join(format!("WarnConfig_{id}_English.xml")),
             });
         }
     }
