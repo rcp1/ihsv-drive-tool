@@ -212,11 +212,20 @@ impl ParamFile {
 
     /// The file text with the given raw values, indexed like `params`.
     pub fn with_values(&self, values: &[Option<i32>]) -> String {
+        // JMC's program follows the decimal sign of the Windows language.
+        let comma = self.params.iter().any(|p| {
+            let range = p.value_range.clone();
+            range.is_some_and(|r| self.text[r].contains(','))
+        });
         let mut edits: Vec<(Range<usize>, String)> = self
             .params
             .iter()
             .zip(values)
-            .filter_map(|(p, v)| Some((p.value_range.clone()?, p.format((*v)?))))
+            .filter_map(|(p, v)| {
+                let text = p.format((*v)?);
+                let text = if comma { text.replace('.', ",") } else { text };
+                Some((p.value_range.clone()?, text))
+            })
             .collect();
         edits.sort_by_key(|(r, _)| r.start);
         let mut out = String::with_capacity(self.text.len() + 64);
@@ -658,6 +667,15 @@ mod tests {
         assert_eq!(
             f.with_values(&[Some(999), None]),
             SAMPLE.replace(">30.0<", ">99.9<")
+        );
+        // A file with decimal commas keeps them.
+        let german = SAMPLE.replace(">30.0<", ">30,0<");
+        let f = ParamFile::parse(german.clone()).unwrap();
+        assert_eq!(f.params[0].file_value, Some(300));
+        assert_eq!(f.with_values(&[Some(300), Some(-5)]), german);
+        assert_eq!(
+            f.with_values(&[Some(999), None]),
+            SAMPLE.replace(">30.0<", ">99,9<")
         );
     }
 

@@ -78,8 +78,17 @@ fn vendor_files_load() {
             .filter(|p| p.file_value.is_none_or(|v| p.encode(v).is_err()))
             .map(|p| &p.code)
             .collect();
-        let saved = f.with_values(&values);
         let original = std::fs::read_to_string(path).unwrap();
+        if !original.contains("<SystemConfig") {
+            // An older layout, which only fits into itself.
+            let saved = ParamFile::parse(e.with_values(&values)).unwrap();
+            let again: Vec<_> = saved.params.iter().map(|p| p.file_value).collect();
+            let same = values == again && e.with_values(&vec![None; values.len()]) == original;
+            println!("{path}: older layout, same content: {same}, odd values: {odd:?}");
+            all_same &= same && odd.is_empty();
+            continue;
+        }
+        let saved = f.with_values(&values);
         // JMC writes a few numbers shorter, such as 0.8 instead of 0.80.
         let number = |l: &str| -> Option<f64> {
             l.trim()

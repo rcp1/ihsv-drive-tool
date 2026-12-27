@@ -340,10 +340,17 @@ impl ParamsTab {
         self.params()
             .iter()
             .map(|p| {
-                theirs
-                    .get(&(p.address, p.decimals))
-                    .filter(|o| o.code == p.code)
-                    .and_then(|o| o.file_value)
+                let same = theirs.get(&(p.address, p.decimals));
+                if let Some(o) = same.filter(|o| o.code == p.code) {
+                    return o.file_value;
+                }
+                // Older files count some values in other steps, so a 5 could
+                // mean 5 or 0.5. Only 0 is always 0.
+                let other = other
+                    .params
+                    .iter()
+                    .find(|o| o.address == p.address && o.code == p.code)?;
+                other.file_value.filter(|v| *v == 0)
             })
             .collect()
     }
@@ -358,12 +365,23 @@ impl ParamsTab {
                 self.values = self.aligned(&f);
                 self.source = Source::File(file_name(path));
                 self.opened = Some(f);
-                let missing = self.values.iter().filter(|v| v.is_none()).count();
-                if missing == 0 {
+                let missing: Vec<_> = self
+                    .params()
+                    .iter()
+                    .zip(&self.values)
+                    .filter(|(p, v)| v.is_none() && !p.unused)
+                    .map(|(p, _)| p.code.as_str())
+                    .collect();
+                if missing.is_empty() {
                     shared.info(format!("Opened {}", path.display()));
                 } else {
+                    let more = match missing.len() {
+                        0..=5 => String::new(),
+                        n => format!(" and {} more", n - 5),
+                    };
+                    let codes = missing[..missing.len().min(5)].join(", ");
                     shared.error(format!(
-                        "Opened {}, but {missing} values are missing or not usable",
+                        "Opened {}. No usable value for {codes}{more}",
                         path.display()
                     ));
                 }
@@ -453,6 +471,17 @@ impl ParamsTab {
             edited.insert(*i, self.params()[*i].parse_checked(text)?);
         }
         let file = self.opened.as_ref().ok_or("no file is open")?;
+        for i in edited.keys() {
+            let p = &self.params()[*i];
+            let fits =
+                |o: &Param| (o.address, o.decimals, &o.code) == (p.address, p.decimals, &p.code);
+            if !file.params.iter().any(fits) {
+                return Err(format!(
+                    "Not saved: this older file cannot hold a new value for {}. Undo that change",
+                    p.code
+                ));
+            }
+        }
         let values: Vec<_> = file
             .params
             .iter()
@@ -1068,6 +1097,14 @@ fn file_name(path: &Path) -> String {
 impl ParamsTab {
     fn index(&self, code: &str) -> usize {
         self.params().iter().position(|p| p.code == code).unwrap()
+    }
+
+    pub fn test_is_unused(&self, code: &str) -> bool {
+        self.params()[self.index(code)].unused
+    }
+
+    pub fn test_discard(&mut self) {
+        self.edits.clear();
     }
 
     pub fn test_edit(&mut self, code: &str, text: &str) {

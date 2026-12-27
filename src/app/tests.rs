@@ -729,6 +729,8 @@ fn real_exports_survive_open_and_save() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let original = std::fs::read(path).unwrap();
         let source = ParamFile::load(path).unwrap();
+        // Exports of older versions of JMC's program.
+        let older = !String::from_utf8_lossy(&original).contains("<SystemConfig");
         let App { params, shared, .. } = h.state_mut();
         let mut step = |what: &str, good: bool, detail: &str| {
             println!(
@@ -740,7 +742,15 @@ fn real_exports_survive_open_and_save() {
 
         // 1. Open and save without a change.
         params.open(path, shared);
-        assert!(!shared.is_error, "{name}: {}", shared.status);
+        if older {
+            assert!(
+                shared.status.ends_with("No usable value for P00-42"),
+                "{name}: {}",
+                shared.status
+            );
+        } else {
+            assert!(!shared.is_error, "{name}: {}", shared.status);
+        }
         params.save(&out, shared);
         assert!(!shared.is_error, "{name}: {}", shared.status);
         step(
@@ -769,17 +779,39 @@ fn real_exports_survive_open_and_save() {
         params.save(&out, shared);
         step(
             "edit undone: same bytes",
-            std::fs::read(&out).unwrap() == original,
+            std::fs::read(&out).unwrap() == original
+                || older && {
+                    // They hold 100 where this program writes 100,0.
+                    let saved = ParamFile::load(&out).unwrap();
+                    let same =
+                        |(a, b): (&model::Param, &model::Param)| a.file_value == b.file_value;
+                    saved.params.iter().zip(&source.params).all(same)
+                },
             &format!("(P02-03 = {old})"),
         );
 
+        // The older files store this one in steps of 1 instead of 0.1.
+        if older {
+            params.test_edit("P02-02", "5.0");
+            let before = std::fs::read(&out).unwrap();
+            params.save(&out, shared);
+            step(
+                "other decimals: refused",
+                shared.status.contains("P02-02") && std::fs::read(&out).unwrap() == before,
+                "",
+            );
+            params.test_discard();
+        }
+
         // 3. Through a simulated drive holding these values, over Modbus.
-        let regs: Vec<_> = source
-            .params
-            .iter()
-            .map(|p| (p.address, p.encode(p.file_value.unwrap()).unwrap()))
-            .collect();
-        shared.status = "connecting".into();
+        let mut regs = params.simulated_registers();
+        regs.extend(
+            source
+                .params
+                .iter()
+                .map(|p| (p.address, p.encode(p.file_value.unwrap()).unwrap())),
+        );
+        shared.info("connecting");
         shared.send(Command::Attach(Box::new(SimDrive::new(regs)), 1));
         wait(&mut h, "read", |a| {
             a.shared.status.contains("parameters read")
@@ -791,17 +823,19 @@ fn real_exports_survive_open_and_save() {
         let lookup: std::collections::HashMap<_, _> = saved
             .params
             .iter()
-            .map(|p| (p.code.clone(), p.file_value.map(|v| p.format(v))))
+            .map(|p| (p.code.clone(), p.file_value))
             .collect();
         let wrong: Vec<_> = source
             .params
             .iter()
-            .filter(|p| lookup.get(&p.code) != Some(&p.file_value.map(|v| p.format(v))))
+            .filter(|p| lookup.get(&p.code) != Some(&p.file_value))
+            // Placeholders are not read; there the older files differ from today's.
+            .filter(|p| !(older && params.test_is_unused(&p.code)))
             .map(|p| p.code.as_str())
             .collect();
         step(
             "drive read + save: same values",
-            wrong.is_empty() && source.params.len() == saved.params.len(),
+            wrong.is_empty() && (older || source.params.len() == saved.params.len()),
             &format!("({status}; {} in file) {wrong:?}", source.params.len()),
         );
         shared.send(Command::Disconnect);
