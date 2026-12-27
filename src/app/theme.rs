@@ -69,11 +69,9 @@ pub fn shade() -> Color32 {
     pick(Color32::from_white_alpha(18), Color32::from_black_alpha(18))
 }
 
-pub const TRACES: usize = 8;
-
 /// Trace colours that stay apart, for a dark and for a light background.
 pub fn trace(i: usize) -> Color32 {
-    const COLORS: [([u8; 3], [u8; 3]); TRACES] = [
+    const COLORS: [([u8; 3], [u8; 3]); 8] = [
         ([255, 209, 84], [160, 115, 0]),
         ([90, 190, 255], [0, 105, 190]),
         ([255, 122, 150], [210, 35, 85]),
@@ -83,7 +81,7 @@ pub fn trace(i: usize) -> Color32 {
         ([110, 225, 215], [0, 125, 125]),
         ([210, 210, 210], [85, 85, 85]),
     ];
-    let (dark, light) = COLORS[i % TRACES];
+    let (dark, light) = COLORS[i % COLORS.len()];
     let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
     pick(rgb(dark), rgb(light))
 }

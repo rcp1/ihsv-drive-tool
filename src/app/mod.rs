@@ -18,13 +18,14 @@ use crate::download;
 use crate::model::{self, Alarm, Channel, DriveType, ParamFile};
 use crate::sim::SimDrive;
 use crate::state::DriveState;
-use crate::worker::{Command, Event, SerialConfig, Worker};
+use crate::worker::{Command, Event, Worker};
 use eframe::egui::{self, Color32, RichText};
 use egui_dock::DockState;
 use layout::Tab;
 use params::ParamsTab;
 use scope_view::{ScopeSettings, ScopeTab};
 use serde::{Deserialize, Serialize};
+use serialport::Parity;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,13 +35,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 const SIMULATED: &str = "Simulated drive";
 const AUTOMATIC: &str = "Automatic";
 const BAUD_RATES: [u32; 7] = [9600, 19200, 38400, 57600, 115_200, 128_000, 256_000];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Parity {
-    None,
-    Even,
-    Odd,
-}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -313,23 +307,20 @@ impl App {
             }
             (chosen, _) => chosen.to_owned(),
         };
-        let parity = match s.parity {
-            Parity::None => serialport::Parity::None,
-            Parity::Even => serialport::Parity::Even,
-            Parity::Odd => serialport::Parity::Odd,
-        };
         let command = if port == SIMULATED {
             Command::Attach(
                 Box::new(SimDrive::new(self.params.simulated_registers())),
                 1,
             )
-        } else if s.search {
-            // What worked last time first, then the order of JMC's program.
-            let mut tries = vec![(s.baud, parity)];
-            for baud in [57600, 9600, 115_200, 38400, 19200] {
-                for parity in [serialport::Parity::Even, serialport::Parity::None] {
-                    if !tries.contains(&(baud, parity)) {
-                        tries.push((baud, parity));
+        } else {
+            let mut tries = vec![(s.baud, s.parity)];
+            if s.search {
+                // What worked last time first, then the order of JMC's program.
+                for baud in [57600, 9600, 115_200, 38400, 19200] {
+                    for parity in [Parity::Even, Parity::None] {
+                        if !tries.contains(&(baud, parity)) {
+                            tries.push((baud, parity));
+                        }
                     }
                 }
             }
@@ -338,13 +329,6 @@ impl App {
                 slave: s.slave,
                 tries,
             }
-        } else {
-            Command::Connect(SerialConfig {
-                port: port.clone(),
-                baud: s.baud,
-                parity,
-                slave: s.slave,
-            })
         };
         self.shared.link = Link::Opening;
         self.shared.info(format!("Opening {port} …"));
@@ -368,11 +352,7 @@ impl App {
                 Event::Searching(text) => self.shared.info(text),
                 Event::Found { baud, parity } => {
                     self.settings.baud = baud;
-                    self.settings.parity = match parity {
-                        serialport::Parity::None => Parity::None,
-                        serialport::Parity::Even => Parity::Even,
-                        serialport::Parity::Odd => Parity::Odd,
-                    };
+                    self.settings.parity = parity;
                 }
                 Event::Connected { firmware } => {
                     self.shared.link = Link::Up;

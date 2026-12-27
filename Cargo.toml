@@ -23,7 +23,7 @@ egui_plot = "0.39.0"
 rfd = "0.18.0"
 roxmltree = "0.21.3"
 serde = { version = "1", features = ["derive"] }
-serialport = { version = "4.10.1", default-features = false }
+serialport = { version = "4.10.1", default-features = false, features = ["serde"] }
 ureq = "3"
 zbus = "5.19.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }

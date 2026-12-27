@@ -162,17 +162,29 @@ fn fields<'a>(node: roxmltree::Node<'a, 'a>) -> Fields<'a> {
         .collect()
 }
 
+fn read_file(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Everything in one of JMC's files that `read` understands.
+fn entries<T, C: FromIterator<T>>(
+    path: &Path,
+    read: impl Fn(roxmltree::Node) -> Option<T>,
+) -> Result<C, String> {
+    let text = read_file(path)?;
+    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(doc.descendants().filter_map(read).collect())
+}
+
 impl ParamFile {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::parse(text).map_err(|e| format!("{}: {e}", path.display()))
+        Self::parse(read_file(path)?).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Loads a drive definition as the base for new files. JMC's program adds
     /// the version when it exports from a 513 drive, so this does the same.
     pub fn load_template(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text = text.replacen(
+        let text = read_file(path)?.replacen(
             "<SystemConfig Machine=\"513\">",
             "<SystemConfig Machine=\"513\" ParamVersion=\"V6\">",
             1,
@@ -444,28 +456,22 @@ impl Channel {
 }
 
 pub fn load_channels(path: &Path) -> Result<Vec<Channel>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(doc
-        .root_element()
-        .descendants()
-        .filter_map(|n| {
-            let f = fields(n);
-            Some(Channel {
-                code: f.get("display_serial_number")?.to_string(),
-                name: readable(f.get("show_items")?),
-                unit: clean_unit(f.get("unit").unwrap_or(&"")).to_owned(),
-                about: readable(f.get("description").unwrap_or(&"")),
-                address: parse_addr(f.get("correspondence_address")?)?,
-                wide: is_true(f.get("high_16-bit_byte").copied()),
-                signed: is_true(f.get("symbol").copied()),
-                decimals: f
-                    .get("decimal_places")
-                    .and_then(|d| d.parse().ok())
-                    .filter(|d| *d <= 4)?,
-            })
+    entries(path, |n| {
+        let f = fields(n);
+        Some(Channel {
+            code: f.get("display_serial_number")?.to_string(),
+            name: readable(f.get("show_items")?),
+            unit: clean_unit(f.get("unit").unwrap_or(&"")).to_owned(),
+            about: readable(f.get("description").unwrap_or(&"")),
+            address: parse_addr(f.get("correspondence_address")?)?,
+            wide: is_true(f.get("high_16-bit_byte").copied()),
+            signed: is_true(f.get("symbol").copied()),
+            decimals: f
+                .get("decimal_places")
+                .and_then(|d| d.parse().ok())
+                .filter(|d| *d <= 4)?,
         })
-        .collect())
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -478,26 +484,20 @@ pub struct Alarm {
 }
 
 pub fn load_alarms(path: &Path) -> Result<Vec<Alarm>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(doc
-        .root_element()
-        .descendants()
-        .filter_map(|n| {
-            let f = fields(n);
-            let get = |k: &str| readable(f.get(k).unwrap_or(&""));
-            Some(Alarm {
-                code: f.get("alarm_code")?.to_string(),
-                title: get("alarm_content"),
-                reason: get("alarm_reason"),
-                check: get("fault_alarm_checking"),
-                remedy: get("disposal_measures"),
-            })
+    entries(path, |n| {
+        let f = fields(n);
+        let get = |k: &str| readable(f.get(k).unwrap_or(&""));
+        Some(Alarm {
+            code: f.get("alarm_code")?.to_string(),
+            title: get("alarm_content"),
+            reason: get("alarm_reason"),
+            check: get("fault_alarm_checking"),
+            remedy: get("disposal_measures"),
         })
-        .collect())
+    })
 }
 
-/// One selectable drive type in the vendor folder.
+/// One signal of the scope inside the drive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FastSignal {
     pub id: u8,
@@ -511,51 +511,41 @@ pub struct FastSignal {
 
 /// Signals of the scope inside the drive.
 pub fn load_fast_signals(path: &Path) -> Result<Vec<FastSignal>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(doc
-        .root_element()
-        .descendants()
-        .filter_map(|n| {
-            let f = fields(n);
-            let name = f.get("parametername")?;
-            let name = name.split_once('.').map_or(*name, |(_, n)| n).trim();
-            // The unit is part of the name: "Speed feedback(rpm)".
-            let (name, unit) = match name.strip_suffix(')').and_then(|n| n.rsplit_once('(')) {
-                Some((n, u)) => (n.trim(), u),
-                None => (name, ""),
-            };
-            let signal = FastSignal {
-                id: f.get("address")?.parse().ok()?,
-                name: readable(name),
-                unit: readable(unit),
-                factor: f.get("dimension")?.trim_start_matches('*').parse().ok()?,
-                wide: *f.get("bytesize")? == "32",
-            };
-            (!name.starts_with("Reserve")).then_some(signal)
-        })
-        .collect())
+    entries(path, |n| {
+        let f = fields(n);
+        let name = f.get("parametername")?;
+        let name = name.split_once('.').map_or(*name, |(_, n)| n).trim();
+        // The unit is part of the name: "Speed feedback(rpm)".
+        let (name, unit) = match name.strip_suffix(')').and_then(|n| n.rsplit_once('(')) {
+            Some((n, u)) => (n.trim(), u),
+            None => (name, ""),
+        };
+        let signal = FastSignal {
+            id: f.get("address")?.parse().ok()?,
+            name: readable(name),
+            unit: readable(unit),
+            factor: f.get("dimension")?.trim_start_matches('*').parse().ok()?,
+            wide: *f.get("bytesize")? == "32",
+        };
+        (!name.starts_with("Reserve")).then_some(signal)
+    })
 }
 
 /// Alarm codes by register and bit. JMC's `Register25` is register 2025.
 pub fn load_alarm_bits(path: &Path) -> Result<HashMap<(u16, u8), String>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let number = |n: roxmltree::Node, prefix| -> Option<u16> {
         n.tag_name().name().strip_prefix(prefix)?.parse().ok()
     };
-    Ok(doc
-        .descendants()
-        .filter_map(|n| {
-            let register = 2000 + number(n.parent()?, "Register")?;
-            let code = n.text()?.trim();
-            // JMC calls unused bits "Kp" and a number.
-            code.starts_with("AL.")
-                .then_some(((register, number(n, "bit")? as u8), code.to_owned()))
-        })
-        .collect())
+    entries(path, |n| {
+        let register = 2000 + number(n.parent()?, "Register")?;
+        let code = n.text()?.trim();
+        // JMC calls unused bits "Kp" and a number.
+        code.starts_with("AL.")
+            .then_some(((register, number(n, "bit")? as u8), code.to_owned()))
+    })
 }
 
+/// One selectable drive type in the vendor folder.
 #[derive(Debug, Clone)]
 pub struct DriveType {
     pub label: String,
@@ -620,7 +610,7 @@ pub fn find_file_dir(start: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-pub(crate) const SAMPLE: &str = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<SystemConfig Machine=\"512\">\r\n  <P02_Gain>\r\n    <P02-03>\r\n      <Code>P02-03</Code>\r\n      <Name>Speed feedforward gain</Name>\r\n      <Current_Value>30.0</Current_Value>\r\n      <Address>0x00CB</Address>\r\n      <Minimum>0</Minimum>\r\n      <Maximum>100.0</Maximum>\r\n      <Symbol>FALSE</Symbol>\r\n      <Demical_Place>1</Demical_Place>\r\n      <Authority>0</Authority>\r\n      <Effective_time>Effective Immediately</Effective_time>\r\n      <RegisterNum>1</RegisterNum>\r\n    </P02-03>\r\n    <P04-02>\r\n      <Code>P04-02</Code>\r\n      <Current_Value>-5</Current_Value>\r\n      <Address>0x0192</Address>\r\n      <Minimum>-6000</Minimum>\r\n      <Maximum>6000</Maximum>\r\n      <Demical_Place>0</Demical_Place>\r\n      <Authority>0</Authority>\r\n      <Effective_time>read only</Effective_time>\r\n      <SelectDescriptionItem>0:Off#1:On</SelectDescriptionItem>\r\n      <SelectValueItem>0#1</SelectValueItem>\r\n    </P04-02>\r\n    <Broken><Code>X</Code></Broken>\r\n  </P02_Gain>\r\n</SystemConfig>";
+const SAMPLE: &str = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<SystemConfig Machine=\"512\">\r\n  <P02_Gain>\r\n    <P02-03>\r\n      <Code>P02-03</Code>\r\n      <Name>Speed feedforward gain</Name>\r\n      <Current_Value>30.0</Current_Value>\r\n      <Address>0x00CB</Address>\r\n      <Minimum>0</Minimum>\r\n      <Maximum>100.0</Maximum>\r\n      <Symbol>FALSE</Symbol>\r\n      <Demical_Place>1</Demical_Place>\r\n      <Authority>0</Authority>\r\n      <Effective_time>Effective Immediately</Effective_time>\r\n      <RegisterNum>1</RegisterNum>\r\n    </P02-03>\r\n    <P04-02>\r\n      <Code>P04-02</Code>\r\n      <Current_Value>-5</Current_Value>\r\n      <Address>0x0192</Address>\r\n      <Minimum>-6000</Minimum>\r\n      <Maximum>6000</Maximum>\r\n      <Demical_Place>0</Demical_Place>\r\n      <Authority>0</Authority>\r\n      <Effective_time>read only</Effective_time>\r\n      <SelectDescriptionItem>0:Off#1:On</SelectDescriptionItem>\r\n      <SelectValueItem>0#1</SelectValueItem>\r\n    </P04-02>\r\n    <Broken><Code>X</Code></Broken>\r\n  </P02_Gain>\r\n</SystemConfig>";
 
 #[cfg(test)]
 mod tests {

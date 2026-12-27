@@ -8,6 +8,7 @@ use crate::modbus::{Error, Master, Transport};
 use crate::model::Channel;
 use crate::scope::Sample;
 use crate::state::{self, DriveState};
+use serialport::Parity;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -19,21 +20,12 @@ const GAP: u16 = 8;
 /// 512, 604, 0, 604, 0. The first number does not tell iHSV from other servos.
 pub const IDENTITY: u16 = 0x0866;
 
-#[derive(Debug, Clone)]
-pub struct SerialConfig {
-    pub port: String,
-    pub baud: u32,
-    pub parity: serialport::Parity,
-    pub slave: u8,
-}
-
 pub enum Command {
-    Connect(SerialConfig),
     /// Tries these line settings until a drive answers. Only reads.
     Find {
         port: String,
         slave: u8,
-        tries: Vec<(u32, serialport::Parity)>,
+        tries: Vec<(u32, Parity)>,
     },
     /// Any other link, such as the simulated drive.
     Attach(Box<dyn Transport>, u8),
@@ -60,7 +52,7 @@ pub enum Event {
     /// A drive answered with these line settings. Sent before `Connected`.
     Found {
         baud: u32,
-        parity: serialport::Parity,
+        parity: Parity,
     },
     /// The firmware number is missing if the drive does not tell it.
     Connected {
@@ -226,20 +218,6 @@ impl State {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::Connect(cfg) => {
-                self.master = None;
-                let port = serialport::new(&cfg.port, cfg.baud)
-                    .parity(cfg.parity)
-                    .timeout(Duration::from_millis(20))
-                    .open();
-                match port {
-                    Ok(p) => self.attach(Box::new(p), cfg.slave),
-                    Err(e) => {
-                        self.send(Event::Error(format!("Cannot open {}: {e}", cfg.port)));
-                        self.send(Event::Disconnected);
-                    }
-                }
-            }
             Command::Find { port, slave, tries } => self.find(&port, slave, &tries),
             Command::Attach(link, slave) => self.attach(link, slave),
             Command::Disconnect => self.drop_link(),
@@ -285,7 +263,7 @@ impl State {
         self.send(Event::Connected { firmware });
     }
 
-    fn find(&mut self, port: &str, slave: u8, tries: &[(u32, serialport::Parity)]) {
+    fn find(&mut self, port: &str, slave: u8, tries: &[(u32, Parity)]) {
         self.master = None;
         for (n, (baud, parity)) in tries.iter().enumerate() {
             self.send(Event::Searching(format!(
@@ -615,7 +593,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn finds_the_line_settings() {
-        use serialport::{Parity, SerialPort};
+        use serialport::SerialPort;
         use std::io::{Read, Write};
         let (mut far, near) = serialport::TTYPort::pair().unwrap();
         let port = near.name().unwrap();
@@ -691,13 +669,13 @@ mod tests {
             }
         });
         let w = Worker::spawn(|| {});
-        let cfg = SerialConfig {
-            port: name,
-            baud: 57600,
-            parity: serialport::Parity::None,
-            slave: 1,
-        };
-        w.commands.send(Command::Connect(cfg)).unwrap();
+        w.commands
+            .send(Command::Find {
+                port: name,
+                slave: 1,
+                tries: vec![(57600, Parity::None)],
+            })
+            .unwrap();
         w.commands.send(Command::Read(vec![5])).unwrap();
         let events = until(&w, |e| matches!(e, Event::ReadDone { .. }));
         assert_eq!(values(&events), [(5, 1234)], "{events:?}");

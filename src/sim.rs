@@ -162,7 +162,7 @@ impl SimDrive {
             0x0842 => word(rpm + 4.0 * ripple),
             0x0843 => word(torque * 10.0),
             0x0844 => word((torque + 3.0 * ripple) * 10.0),
-            fast::STATUS => {
+            state::STATUS => {
                 let ready = self.capture.as_ref().is_some_and(|c| t >= c.0);
                 let ready = if ready { fast::READY } else { 0 };
                 let off = if self.motor_off { state::OFF_BIT } else { 0 };
@@ -170,7 +170,7 @@ impl SimDrive {
             }
             0x07E5 if self.motor_off => 0,
             0x07E5 => state::ON_BIT,
-            0x07E9..=0x07EF => self.alarms[usize::from(address - state::ALARMS)],
+            state::ALARMS..=0x07EF => self.alarms[usize::from(address - state::ALARMS)],
             0x0866 => 512,
             0x0867 | 0x0869 => 604,
             0x0868 | 0x086A => 0,

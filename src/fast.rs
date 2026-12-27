@@ -17,12 +17,12 @@
 //! | 07E4 | bit 5 is set when a capture is complete |
 
 use crate::modbus::{Error, Master};
+use crate::state::STATUS;
 use std::time::Duration;
 
 pub const SETUP: u16 = 0x08A2;
 pub const RUN: u16 = 0x08A9;
 pub const DATA: u16 = 0x08AC;
-pub const STATUS: u16 = 0x07E4;
 pub const READY: u16 = 0x20;
 pub const STOP: u16 = 1;
 /// Samples per capture, and how many of them come before the trigger.
