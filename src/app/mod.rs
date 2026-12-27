@@ -14,6 +14,7 @@ mod system_theme;
 mod tests;
 mod theme;
 
+use crate::backup;
 use crate::download;
 use crate::model::{self, Alarm, Channel, DriveType, ParamFile};
 use crate::ports;
@@ -174,6 +175,8 @@ pub struct App {
     alarm_bits: HashMap<(u16, u8), String>,
     drive_state: Option<DriveState>,
     ask: Option<motor::Ask>,
+    /// Folder of the backups. Tests have none unless they set one.
+    backups: Option<PathBuf>,
     alarm_filter: String,
     params: ParamsTab,
     scope: ScopeTab,
@@ -223,6 +226,7 @@ impl App {
             alarm_bits: HashMap::new(),
             drive_state: None,
             ask: None,
+            backups: backup::folder().filter(|_| !cfg!(test)),
             alarm_filter: String::new(),
             params: ParamsTab::default(),
             scope: ScopeTab::new(settings.scope.clone()),
@@ -362,7 +366,9 @@ impl App {
                     if self.can_switch() {
                         self.shared.send(Command::Watch);
                     }
-                    self.params.start_session();
+                    let real =
+                        self.settings.port != SIMULATED && !(cfg!(test) && self.backups.is_none());
+                    self.params.start_session(real, self.backups.clone());
                     self.params.read_all(&mut self.shared);
                 }
                 Event::Disconnected => {
@@ -667,6 +673,10 @@ impl App {
             .on_disabled_hover_text("Disconnect and discard changes to choose others");
             ui.end_row();
         });
+        if let Some(folder) = &self.backups {
+            ui.add(egui::Label::new(format!("Backups: {}", folder.display())).wrap())
+                .on_hover_text("The drive's parameters, saved before anything is changed");
+        }
         if drive_changed {
             self.load_drive_type();
         }

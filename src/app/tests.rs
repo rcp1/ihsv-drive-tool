@@ -958,3 +958,87 @@ fn motor_and_alarms() {
     wait(&mut h, "disconnected", |a| a.shared.link == Link::Down);
     assert!(h.state().shared.status.contains("still switched off"));
 }
+
+#[test]
+fn backs_up_and_restores() {
+    let Some(mut h) = open() else { return };
+    let dir = std::env::temp_dir().join(format!("ihsv-restore-{}", std::process::id()));
+    h.state_mut().backups = Some(dir.clone());
+    let address = |h: &H, code: &str| h.state().params.test_address(code);
+    let (level, gain) = (address(&h, "P01-03"), address(&h, "P02-00"));
+    let odd = address(&h, "P06-23");
+    let mut regs = h.state().params.simulated_registers();
+    // As one real drive has it: far outside JMC's limits.
+    regs.iter_mut().find(|r| r.0 == odd).unwrap().1 = 638;
+    let attach = |h: &mut H, regs: &[(u16, u16)]| {
+        let mut sim = SimDrive::new(regs.iter().copied());
+        sim.linked = Some((level, gain));
+        h.state_mut().shared.info("connecting");
+        h.state().shared.send(Command::Attach(Box::new(sim), 1));
+        wait(h, "read all", |a| {
+            a.shared.status.contains("parameters read")
+        });
+    };
+    let write = |h: &mut H, button: &str| {
+        click(h, button);
+        h.state_mut().shared.info("Writing");
+        click(h, "Write to drive");
+        wait(h, "written", |a| a.shared.status.contains("checked"));
+    };
+    let values = |h: &H, codes: &[&str]| -> Vec<String> {
+        let one = |c: &&str| h.state().params.test_value(c).unwrap();
+        codes.iter().map(one).collect()
+    };
+    let codes = ["P01-03", "P02-00", "P02-03", "P00-05"];
+
+    // No folder, no backup, no writing.
+    std::fs::write(&dir, "in the way").unwrap();
+    attach(&mut h, &regs);
+    assert!(h.state().shared.status.contains("writing is blocked"));
+    h.state_mut().params.test_edit("P02-03", "50");
+    h.run_steps(3);
+    click(&mut h, "Write 1 change…");
+    assert!(h.query_by_label("Write to drive").is_none());
+    std::fs::remove_file(&dir).unwrap();
+
+    // One backup, and not another one for the same values.
+    attach(&mut h, &regs);
+    attach(&mut h, &regs);
+    let files = crate::backup::list(&dir);
+    assert_eq!(files.len(), 1, "{files:?}");
+    let original = std::fs::read(&files[0]).unwrap();
+    let before = values(&h, &codes);
+
+    // Change a gain, and a level that changes another gain by itself.
+    h.state_mut().params.test_edit("P01-03", "15");
+    h.state_mut().params.test_edit("P02-03", "50");
+    h.run_steps(3);
+    write(&mut h, "Write 2 changes…");
+    let changed = values(&h, &codes);
+    assert!((0..3).all(|i| changed[i] != before[i]), "{changed:?}");
+
+    // Restoring takes a second round, as the level changes the gain again.
+    click(&mut h, "Restore backup");
+    shot(&mut h, "21_restore.png");
+    let name = files[0].file_stem().unwrap().to_string_lossy().into_owned();
+    click(&mut h, &name);
+    assert_eq!(
+        h.state().shared.status,
+        "3 values staged, nothing is written yet"
+    );
+    shot(&mut h, "22_restore_staged.png");
+    write(&mut h, "Write 3 changes…");
+    while h.state().params.has_edits() {
+        assert!(h.state().shared.status.contains("Write once more"));
+        write(&mut h, "Write 1 change…");
+    }
+    assert!(h.state().shared.status.contains("Backup restored"));
+    assert_eq!(values(&h, &codes), before);
+
+    // Another drive gets its own backup, and the first stays as it was.
+    regs.iter_mut().find(|r| r.0 == gain).unwrap().1 += 1;
+    attach(&mut h, &regs);
+    assert_eq!(crate::backup::list(&dir).len(), 2);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}

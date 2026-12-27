@@ -4,12 +4,13 @@
 //! Parameter table: read, stage changes, compare, write with confirmation.
 
 use super::{Link, Picked, Shared, theme};
+use crate::backup;
 use crate::model::{Param, ParamFile};
 use crate::worker::{Command, Event};
 use eframe::egui::{self, RichText, TextEdit};
 use egui_extras::{Column, TableBuilder};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq, Default)]
 enum Source {
@@ -28,8 +29,21 @@ enum Show {
     NotDefault,
 }
 
+/// The copy of the drive's parameters that must exist before writing.
+#[derive(Default)]
+enum Backup {
+    /// The simulated drive has nothing to lose.
+    #[default]
+    NotNeeded,
+    /// Why there is none yet.
+    Missing(String),
+    Saved(PathBuf),
+}
+
 struct Comparison {
     name: String,
+    /// The user wants the drive to get these values back.
+    restore: bool,
     values: Vec<Option<i32>>,
 }
 
@@ -68,6 +82,8 @@ pub struct ParamsTab {
     before_check: Option<Vec<Option<i32>>>,
     /// Written parameters that need a power cycle.
     restart_needed: Vec<String>,
+    backup: Backup,
+    backup_folder: Option<PathBuf>,
 }
 
 fn needs_restart(p: &Param) -> bool {
@@ -146,7 +162,17 @@ impl ParamsTab {
             .collect()
     }
 
-    pub fn start_session(&mut self) {
+    /// A real drive needs a backup before anything is written.
+    pub fn start_session(&mut self, real: bool, backup_folder: Option<PathBuf>) {
+        self.backup_folder = backup_folder;
+        self.backup = if real {
+            Backup::Missing("read all parameters first".into())
+        } else {
+            Backup::NotNeeded
+        };
+        if self.comparison.as_ref().is_some_and(|c| c.restore) {
+            self.end_comparison();
+        }
         self.source = Source::Drive;
         self.unlocked = false;
         self.opened = None;
@@ -173,6 +199,47 @@ impl ParamsTab {
         self.values.fill(None);
         self.progress = Some((0, addresses.len()));
         shared.send(Command::Read(addresses));
+    }
+
+    /// Whether a file holds everything that could be changed in the drive.
+    fn is_backup(&self, file: &ParamFile) -> bool {
+        let theirs = self.aligned(file);
+        let all = self.params().iter().zip(self.values.iter().zip(&theirs));
+        all.into_iter()
+            .filter(|(p, (now, _))| !p.read_only && !p.unused && now.is_some())
+            .all(|(_, (now, saved))| now == saved)
+    }
+
+    /// Saves the values just read, unless there is such a file already.
+    fn back_up(&self) -> Result<PathBuf, String> {
+        let folder = self.backup_folder.as_ref().ok_or("no folder for it")?;
+        let holds = |path: &Path| self.load_matching(path).is_ok_and(|f| self.is_backup(&f));
+        if let Some(path) = backup::list(folder).into_iter().find(|p| holds(p)) {
+            return Ok(path);
+        }
+        let file = self.file.as_ref().ok_or("no drive type loaded")?;
+        let version = file.version.as_deref().unwrap_or("");
+        let name = format!("{} {version}", file.machine);
+        let path = backup::save(folder, name.trim_end(), &file.with_values(&self.values))?;
+        if !holds(&path) {
+            return Err(format!("{} is not readable", path.display()));
+        }
+        Ok(path)
+    }
+
+    /// Codes for a message, not too many.
+    fn codes(&self, of: &[usize]) -> String {
+        const MOST: usize = 5;
+        let codes: Vec<_> = of
+            .iter()
+            .take(MOST)
+            .map(|&i| self.params()[i].code.as_str())
+            .collect();
+        let more = match of.len().saturating_sub(MOST) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        codes.join(", ") + &more
     }
 
     /// Parameters the drive may change when these are written, such as the gains
@@ -230,7 +297,20 @@ impl ParamsTab {
         if !also.is_empty() {
             text += &format!(". The drive also changed {}", list(also));
         }
-        shared.info(text + &self.restart_hint());
+        text += &self.restart_hint();
+        if self.comparison.as_ref().is_some_and(|c| c.restore) {
+            // Some values change others, so the first round may not be enough.
+            let (staged, notes) = self.stage_different();
+            text += &match staged {
+                0 => format!(". Backup restored{notes}"),
+                n => format!(
+                    ". {} of the backup {} again. Write once more{notes}",
+                    count(n, "value"),
+                    if n == 1 { "differs" } else { "differ" }
+                ),
+            };
+        }
+        shared.info(text);
     }
 
     fn restart_hint(&self) -> String {
@@ -279,7 +359,20 @@ impl ParamsTab {
                     if missing > 0 {
                         text += &format!(", {missing} not available on this drive");
                     }
-                    shared.info(text + &self.restart_hint());
+                    text += &self.restart_hint();
+                    if !matches!(self.backup, Backup::NotNeeded) {
+                        match self.back_up() {
+                            Ok(path) => self.backup = Backup::Saved(path),
+                            Err(e) => {
+                                shared.error(format!(
+                                    "{text}, but there is no backup, so writing is blocked: {e}"
+                                ));
+                                self.backup = Backup::Missing(e);
+                                return;
+                            }
+                        }
+                    }
+                    shared.info(text);
                 }
             }
             Event::Written(address, _) => {
@@ -369,20 +462,17 @@ impl ParamsTab {
                     .params()
                     .iter()
                     .zip(&self.values)
-                    .filter(|(p, v)| v.is_none() && !p.unused)
-                    .map(|(p, _)| p.code.as_str())
+                    .enumerate()
+                    .filter(|(_, (p, v))| v.is_none() && !p.unused)
+                    .map(|(i, _)| i)
                     .collect();
                 if missing.is_empty() {
                     shared.info(format!("Opened {}", path.display()));
                 } else {
-                    let more = match missing.len() {
-                        0..=5 => String::new(),
-                        n => format!(" and {} more", n - 5),
-                    };
-                    let codes = missing[..missing.len().min(5)].join(", ");
                     shared.error(format!(
-                        "Opened {}. No usable value for {codes}{more}",
-                        path.display()
+                        "Opened {}. No usable value for {}",
+                        path.display(),
+                        self.codes(&missing)
                     ));
                 }
             }
@@ -395,6 +485,7 @@ impl ParamsTab {
             Ok(f) => {
                 self.comparison = Some(Comparison {
                     name: file_name(path),
+                    restore: false,
                     values: self.aligned(&f),
                 });
                 self.show = Show::Different;
@@ -417,28 +508,65 @@ impl ParamsTab {
         matches!((self.values[i], other), (Some(a), Some(b)) if a != b)
     }
 
-    /// Stages the comparison values. Protected values are left alone.
-    fn stage_comparison(&mut self, shared: &mut Shared) {
-        let mut skipped = 0;
-        let mut staged = 0;
+    /// Stages the values of the comparison and names those left out.
+    fn stage_different(&mut self) -> (usize, String) {
+        let (mut staged, mut locked, mut link, mut bad) = (0, Vec::new(), Vec::new(), Vec::new());
         for i in self.differences().collect::<Vec<_>>() {
             let p = &self.params()[i];
-            if self.locked(p) || affects_link(p) {
-                skipped += 1;
+            let Some(value) = self.comparison.as_ref().and_then(|c| c.values[i]) else {
+                continue;
+            };
+            if p.read_only || p.unused {
                 continue;
             }
-            let text = p.format(
-                self.comparison
-                    .as_ref()
-                    .and_then(|c| c.values[i])
-                    .unwrap_or_default(),
-            );
-            self.edits.insert(i, text);
-            staged += 1;
+            let text = p.format(value);
+            if affects_link(p) {
+                link.push(i);
+            } else if self.locked(p) {
+                locked.push(i);
+            } else if p.parse_checked(&text).is_err() {
+                bad.push(i);
+            } else {
+                self.edits.insert(i, text);
+                staged += 1;
+            }
         }
+        let mut notes = String::new();
+        for (of, why) in [
+            (locked, "Locked motor or factory data differs"),
+            (link, "Left out, would end the connection"),
+            (bad, "Left out, outside JMC's limits"),
+        ] {
+            if !of.is_empty() {
+                notes += &format!(". {why}: {}", self.codes(&of));
+            }
+        }
+        (staged, notes)
+    }
+
+    fn stage_comparison(&mut self, shared: &mut Shared) {
+        let (staged, notes) = self.stage_different();
         shared.info(format!(
-            "{staged} values staged, {skipped} protected values skipped. Nothing is written yet."
+            "{} staged, nothing is written yet{notes}",
+            count(staged, "value")
         ));
+    }
+
+    /// Stages a backup. The user still checks and writes the values.
+    fn restore(&mut self, path: &Path, shared: &mut Shared) {
+        self.compare_with(path, shared);
+        if shared.is_error {
+            return;
+        }
+        if let Some(c) = &mut self.comparison {
+            c.restore = true;
+        }
+        self.stage_comparison(shared);
+    }
+
+    fn end_comparison(&mut self) {
+        self.comparison = None;
+        self.show = Show::All;
     }
 
     /// Why there is no complete set of values, if so.
@@ -589,10 +717,18 @@ impl ParamsTab {
             }
             let bad = self.edits.iter().any(|(i, t)| self.params()[*i].parse_checked(t).is_err());
             let text = format!("Write {}…", count(self.edits.len(), "change"));
-            let ready = up && !busy && !self.edits.is_empty() && !bad && self.source == Source::Drive;
+            let no_backup = match &self.backup {
+                Backup::Missing(why) => Some(format!("Writing needs a backup: {why}")),
+                _ => None,
+            };
+            let ready = up && !busy && !self.edits.is_empty() && !bad && self.source == Source::Drive && no_backup.is_none();
             if ui
                 .add_enabled(ready, theme::primary(&text))
-                .on_disabled_hover_text(if bad { "Correct the red values first" } else { "Connect and change a value first" })
+                .on_disabled_hover_text(match &no_backup {
+                    Some(why) if up => why,
+                    _ if bad => "Correct the red values first",
+                    _ => "Connect and change a value first",
+                })
                 .clicked()
             {
                 self.confirm = true;
@@ -625,10 +761,10 @@ impl ParamsTab {
                     self.stage_comparison(shared);
                 }
                 if ui.button("End comparison").clicked() {
-                    self.comparison = None;
-                    self.show = Show::All;
+                    self.end_comparison();
                 }
             }
+            self.restore_menu(ui, up && !busy, shared);
             ui.separator();
             let mut unlocked = self.unlocked;
             if ui.add_enabled(!self.writing, egui::Checkbox::new(&mut unlocked, "Unlock motor and factory data")).changed() {
@@ -676,6 +812,37 @@ impl ParamsTab {
                 ui.weak(format!("({hidden} hidden)"));
             }
         });
+    }
+
+    fn restore_menu(&mut self, ui: &mut egui::Ui, ready: bool, shared: &mut Shared) {
+        let Some(folder) = self.backup_folder.clone() else {
+            return;
+        };
+        let mut chosen = None;
+        ui.add_enabled_ui(ready && self.edits.is_empty(), |ui| {
+            ui.menu_button("Restore backup", |ui| {
+                let files = backup::list(&folder);
+                if files.is_empty() {
+                    ui.weak("No backups yet");
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for path in files {
+                            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                            if ui.button(name).clicked() {
+                                chosen = Some(path);
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("Values this tool saved before anything was changed")
+            .on_disabled_hover_text("Connect and discard changes first");
+        });
+        if let Some(path) = chosen {
+            self.restore(&path, shared);
+        }
     }
 
     fn table(&mut self, ui: &mut egui::Ui) {
@@ -1000,6 +1167,9 @@ impl ParamsTab {
             ui.add_space(6.0);
             let any = |f: fn(&Param) -> bool| changes.iter().any(|(i, _)| f(&self.params()[*i]));
             ui.label("Stop the machine first. New values can act at once and move the motor.");
+            if let Backup::Saved(path) = &self.backup {
+                ui.weak(format!("Backup: {}", file_name(path)));
+            }
             if any(|p| p.shutdown_setting) {
                 ui.colored_label(
                     theme::warn(),

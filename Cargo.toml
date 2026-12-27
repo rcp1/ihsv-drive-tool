@@ -3,7 +3,7 @@
 
 [package]
 name = "ihsv-drive-tool"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "Apache-2.0"
 description = "Parameter editor and scope for JMC integrated servo drives"
@@ -16,6 +16,7 @@ name = "ihsv-drive-tool"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 eframe = { version = "0.38.1", features = ["persistence"] }
 egui_dock = { version = "0.23", features = ["serde"] }
 egui_extras = "0.38.1"

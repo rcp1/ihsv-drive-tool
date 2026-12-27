@@ -41,6 +41,13 @@ or use a copy you already have.
 Press Connect, and it finds the adapter and the right baud rate by itself. No
 drive at hand? Choose "Simulated drive" and have a look around.
 
+## Backups
+
+JMC does not publish the original parameters of a drive. So the tool saves them
+when it first reads a drive, and does not write anything without such a backup.
+To go back, press "Restore backup", check the values and write them. Options
+shows the folder. Keep a copy of it somewhere else, too.
+
 ## Tuning a drive
 
 Drag the Parameters tab next to the plot, so you can change a value and see

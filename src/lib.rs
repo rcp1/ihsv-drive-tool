@@ -3,6 +3,7 @@
 
 //! Drive access for JMC servo drives. Only `app` depends on the GUI.
 pub mod app;
+pub mod backup;
 pub mod compare;
 pub mod download;
 pub mod fast;
