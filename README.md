@@ -22,7 +22,9 @@ the drive's parameters, and watch in a plot what the motor makes of them.
 
 ## Getting started
 
-You need [Rust](https://rustup.rs) and an RS232 adapter for the drive. Then run:
+You need an RS232 adapter for the drive.
+[Download the program](https://github.com/rcp1/ihsv-drive-tool/releases/latest)
+for Linux, Windows or macOS, or build it yourself with [Rust](https://rustup.rs):
 
 ```
 cargo run --release
