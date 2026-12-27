@@ -2,7 +2,7 @@
 SPDX-FileCopyrightText: 2026 Robin Petereit
 SPDX-License-Identifier: Apache-2.0
 -->
-# JMC Servo Tool
+# iHSV Drive Tool
 
 A small desktop program for setting up JMC servo drives. You can read and change
 the drive's parameters, and watch in a plot what the motor makes of them.

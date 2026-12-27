@@ -2,17 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [package]
-name = "jmc-servo-tool"
+name = "ihsv-drive-tool"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Parameter editor and scope for JMC integrated servo drives"
 
 [lib]
-name = "jmc_servo_tool"
+name = "ihsv_drive_tool"
 
 [[bin]]
-name = "jmc-servo-tool"
+name = "ihsv-drive-tool"
 path = "src/main.rs"
 
 [dependencies]

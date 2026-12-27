@@ -305,7 +305,7 @@ fn edit_write_and_compare() {
     );
 
     // Save, compare with JMC's example file, stage.
-    let saved = std::env::temp_dir().join(format!("jmc-servo-tool-{}.xml", std::process::id()));
+    let saved = std::env::temp_dir().join(format!("ihsv-drive-tool-{}.xml", std::process::id()));
     let example = h
         .state()
         .types
@@ -723,7 +723,7 @@ fn scope_rolls_and_triggers() {
 fn real_exports_survive_open_and_save() {
     let list = std::env::var("JMC_EXPORTS").unwrap_or_default();
     let Some(mut h) = open() else { return };
-    let out = std::env::temp_dir().join(format!("jmc-servo-tool-rt-{}.xml", std::process::id()));
+    let out = std::env::temp_dir().join(format!("ihsv-drive-tool-rt-{}.xml", std::process::id()));
     let mut failed = false;
     for path in list.split(':').filter(|p| !p.is_empty()).map(Path::new) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();

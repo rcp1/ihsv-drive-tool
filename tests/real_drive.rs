@@ -5,9 +5,9 @@
 //! scope setup. Runs only with the port given:
 //! `JMC_PORT=/dev/ttyUSB0 cargo test --test real_drive -- --nocapture`
 
-use jmc_servo_tool::fast::{self, Progress, Setup};
-use jmc_servo_tool::model::{ParamFile, list_drive_types};
-use jmc_servo_tool::worker::{Command, Event, Worker};
+use ihsv_drive_tool::fast::{self, Progress, Setup};
+use ihsv_drive_tool::model::{ParamFile, list_drive_types};
+use ihsv_drive_tool::worker::{Command, Event, Worker};
 use serialport::Parity;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -47,7 +47,7 @@ fn reads_and_captures() {
         _ => false,
     });
 
-    let dir = jmc_servo_tool::download::available();
+    let dir = ihsv_drive_tool::download::available();
     let types = list_drive_types(&dir.expect("JMC files"));
     let v6 = types.iter().find(|t| t.label == "513 V6").unwrap();
     let file = ParamFile::load_template(&v6.params).unwrap();
@@ -67,9 +67,9 @@ fn reads_and_captures() {
         _ => false,
     });
     // The rule behind `unused`: such registers return their own number.
-    let own = |p: &&jmc_servo_tool::model::Param| read.get(&p.address) == Some(&p.address);
+    let own = |p: &&ihsv_drive_tool::model::Param| read.get(&p.address) == Some(&p.address);
     let (unused, used): (Vec<_>, Vec<_>) = file.params.iter().partition(|p| p.unused);
-    let codes = |v: Vec<&jmc_servo_tool::model::Param>| {
+    let codes = |v: Vec<&ihsv_drive_tool::model::Param>| {
         v.iter()
             .map(|p| format!("{}={}", p.code, read[&p.address]))
             .collect::<Vec<_>>()

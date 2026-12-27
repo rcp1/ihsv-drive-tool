@@ -20,7 +20,7 @@ const MAX_FILES: usize = 2000;
 
 /// Where downloaded definitions are kept, next to the settings.
 pub fn folder() -> Option<PathBuf> {
-    Some(eframe::storage_dir("jmc-servo-tool")?.join("jmc-files"))
+    Some(eframe::storage_dir("ihsv-drive-tool")?.join("jmc-files"))
 }
 
 /// Definitions that can be used without asking: those in the folder named by
@@ -59,7 +59,7 @@ fn download(
 ) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
-        .user_agent(concat!("jmc-servo-tool/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ihsv-drive-tool/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(600)))
         .build()

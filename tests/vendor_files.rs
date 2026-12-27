@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Checks against JMC's own files. Skipped if the vendor program is not there.
-use jmc_servo_tool::model::*;
+use ihsv_drive_tool::model::*;
 use std::path::Path;
 
 #[test]
 fn vendor_files_load() {
-    let Some(dir) = jmc_servo_tool::download::available() else {
+    let Some(dir) = ihsv_drive_tool::download::available() else {
         eprintln!("vendor files not found, skipped");
         return;
     };
