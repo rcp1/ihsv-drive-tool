@@ -15,6 +15,10 @@ the drive's parameters, and watch in a plot what the motor makes of them.
 > unexpectedly, injure people, and damage the drive or the machine. Save the
 > drive's parameters first, keep clear of the machine, and have the emergency
 > stop within reach.
+>
+> **An AI wrote this tool.** All of the code comes from Claude, an AI by
+> Anthropic, following a person's requests. Nobody has reviewed it line by line,
+> so expect mistakes and check what it does.
 
 ## Getting started
 
