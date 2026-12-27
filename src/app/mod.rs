@@ -16,6 +16,7 @@ mod theme;
 
 use crate::download;
 use crate::model::{self, Alarm, Channel, DriveType, ParamFile};
+use crate::ports;
 use crate::sim::SimDrive;
 use crate::state::DriveState;
 use crate::worker::{Command, Event, Worker};
@@ -25,7 +26,7 @@ use layout::Tab;
 use params::ParamsTab;
 use scope_view::{ScopeSettings, ScopeTab};
 use serde::{Deserialize, Serialize};
-use serialport::Parity;
+use serialport::{Parity, SerialPortInfo};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -158,7 +159,7 @@ pub struct App {
     shared: Shared,
     events: Receiver<Event>,
     picked: Receiver<Picked>,
-    ports: Vec<String>,
+    ports: Vec<SerialPortInfo>,
     ports_checked: f64,
     show_options: bool,
     downloading: bool,
@@ -291,8 +292,8 @@ impl App {
 
     fn connect(&mut self) {
         let s = &self.settings;
-        let port = match (s.port.as_str(), self.ports.as_slice()) {
-            (AUTOMATIC, [only]) => only.clone(),
+        let port = match (s.port.as_str(), &*ports::candidates(&self.ports)) {
+            (AUTOMATIC, [only]) => (*only).to_owned(),
             (AUTOMATIC, []) => {
                 self.shared.error(
                     "No serial adapter found. Plug it in, or take it back from the virtual machine",
@@ -444,14 +445,7 @@ impl App {
             return;
         }
         self.ports_checked = now;
-        self.ports = serialport::available_ports()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.port_name)
-            // Built-in ports without hardware would fill the list.
-            .filter(|p| !p.contains("ttyS"))
-            .collect();
-        self.ports.sort();
+        self.ports = ports::list();
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
@@ -468,7 +462,7 @@ impl App {
                     .show_ui(ui, |ui| {
                         for p in [AUTOMATIC]
                             .into_iter()
-                            .chain(self.ports.iter().map(String::as_str))
+                            .chain(self.ports.iter().map(|p| p.port_name.as_str()))
                             .chain([SIMULATED])
                         {
                             ui.selectable_value(&mut self.settings.port, p.to_owned(), p);

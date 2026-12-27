@@ -8,6 +8,7 @@ pub mod download;
 pub mod fast;
 pub mod modbus;
 pub mod model;
+pub mod ports;
 pub mod scope;
 pub mod sim;
 pub mod state;
