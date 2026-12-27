@@ -903,11 +903,13 @@ fn motor_and_alarms() {
     click(&mut h, "Switch motor off");
     wait(&mut h, "off", |a| motor(a) == Some(false));
     assert!(h.query_by_label("Motor off").is_some());
+    assert!(h.query_by_label("Switch motor off").is_none());
     click(&mut h, "Switch motor on");
     shot(&mut h, "20_motor_on.png");
     assert_eq!(motor(h.state()), Some(false));
     click(&mut h, "Switch on");
     wait(&mut h, "on", |a| motor(a) == Some(true));
+    assert!(h.query_by_label("Switch motor on").is_none());
 
     // The state also comes while live values are measured.
     click(&mut h, "Plot");

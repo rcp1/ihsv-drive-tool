@@ -51,8 +51,12 @@ impl App {
             return;
         }
         ui.separator();
-        // Always there, even if the state is unknown.
-        if ui
+        if self.drive_state.and_then(|s| s.motor_on()) == Some(false) {
+            if ui.button("Switch motor on").clicked() {
+                self.ask = Some(Ask::SwitchOn);
+            }
+        // Also while the state is unknown: off is the safe direction.
+        } else if ui
             .button("Switch motor off")
             .on_hover_text(
                 "The motor loses its holding force: a vertical axis can drop.\n\
@@ -60,16 +64,7 @@ impl App {
             )
             .clicked()
         {
-            self.ask = None;
             self.shared.send(Command::Motor(false));
-        }
-        let off = self.drive_state.and_then(|s| s.motor_on()) == Some(false);
-        if ui
-            .add_enabled(off, egui::Button::new("Switch motor on"))
-            .on_disabled_hover_text("Only while the motor is switched off")
-            .clicked()
-        {
-            self.ask = Some(Ask::SwitchOn);
         }
     }
 
